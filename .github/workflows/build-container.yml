@@ -220,7 +220,20 @@ jobs:
           SOURCES=()
           for f in *; do SOURCES+=("${IMAGE}@sha256:${f}"); done
           echo "Sources: ${SOURCES[*]}"
-          docker buildx imagetools create -t "${IMAGE}:${TAG}" "${SOURCES[@]}"
+          # Primary tag: :dev on PRs, :latest on main pushes. On PRs ALSO
+          # publish an immutable per-commit manifest `sha-<GITHUB_SHA>` so
+          # playwright.yml can run its required `smoke` check against the
+          # bytes THIS PR built (#331/#991). The :dev tag is mutable — a
+          # concurrent PR's build overwrites it — so it can't be a safe
+          # per-PR target; the sha- tag is keyed on github.sha, which the
+          # playwright workflow sees identically for the same pull_request
+          # event. This replaces the old habit of smoke-testing :stable,
+          # i.e. the PRE-merge webui, which shipped #331 broken for 6 releases.
+          TAG_ARGS=(-t "${IMAGE}:${TAG}")
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            TAG_ARGS+=(-t "${IMAGE}:sha-${GITHUB_SHA}")
+          fi
+          docker buildx imagetools create "${TAG_ARGS[@]}" "${SOURCES[@]}"
           # Capture the index digest from the freshly-pushed manifest list.
           # `inspect --raw` returns the canonical bytes; their content
           # digest IS the manifest-list digest. Use --format for stability.

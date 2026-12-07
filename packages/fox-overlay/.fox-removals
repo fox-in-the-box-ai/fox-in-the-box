@@ -20,6 +20,8 @@ tests/test_onboarding_existing_config.py
 tests/test_onboarding_mvp.py
 tests/test_onboarding_network.py
 tests/test_onboarding_static.py
+tests/test_issue1362_codex_oauth_onboarding.py
+tests/test_onboarding_oauth_single_flight.py
 # Phase 2 — upstream onboarding script (Fox's setup wizard replaces it
 # wholesale; api/onboarding.py serves Fox's setup.html instead).
 # Phase 7 reconciliation note: this entry stays as-is when Phase 7 moves

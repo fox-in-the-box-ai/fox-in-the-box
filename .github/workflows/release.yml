@@ -158,6 +158,101 @@ jobs:
           trivyignores: .trivyignore
           exit-code: 1
 
+  # ── Producer contract-assert gate (#993) ───────────────────────────────────
+  # A contract regression must never become :stable / :vX.Y.Z. Runs AFTER the
+  # trivy gate and BEFORE promotion: promote-container gates on this via needs.
+  # Black-box HTTP-probes the EXACT candidate index digest wait-for-container
+  # pushed — the SAME digest the trivy gate scanned, never the mutable :stable
+  # tag — so the bytes under release are the bytes asserted.
+  #
+  # Fox-authored HTTP only (scripts/contract_assert.py, stdlib-only): it never
+  # invokes fox-control and never imports fox-fleet, so the producer validates
+  # its own INSTANCE_CONTRACT without inverting the one-way dependency
+  # (fox-cloud -> fox-fleet-enterprise -> fox-fleet -> fox-in-the-box). The
+  # fox-fleet consumer re-asserts conformance against the immutable :vX.Y.Z tag
+  # separately (ADR-0003).
+  #
+  # Managed mode (HERMES_WEBUI_PASSWORD + FOX_PLANE_AUTH_SECRET) is required so
+  # the auth-boundary surface is live: the credentials are ephemeral, generated
+  # per run, masked, and never persisted.
+  contract-assert:
+    name: Contract-assert gate (INSTANCE_CONTRACT v2.0)
+    needs: [wait-for-container, trivy-release-gate]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout (for the probe script)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Assert digest present (fail loud)
+        env:
+          DIGEST: ${{ needs.wait-for-container.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$DIGEST" ]]; then
+            echo "::error::wait-for-container produced no digest — refusing to contract-assert an unknown image."
+            exit 1
+          fi
+
+      - name: Start candidate container in managed mode
+        env:
+          DIGEST: ${{ needs.wait-for-container.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # Ephemeral, throwaway managed-mode credentials — generated per run,
+          # never persisted, not real secrets. Masked so they never print, and
+          # FOX_PLANE_AUTH_SECRET is handed to the probe step via $GITHUB_ENV.
+          FOX_PLANE_AUTH_SECRET="probe-$(openssl rand -hex 16)"
+          HERMES_WEBUI_PASSWORD="pw-$(openssl rand -hex 16)"
+          echo "::add-mask::$FOX_PLANE_AUTH_SECRET"
+          echo "::add-mask::$HERMES_WEBUI_PASSWORD"
+          echo "FOX_PLANE_AUTH_SECRET=$FOX_PLANE_AUTH_SECRET" >> "$GITHUB_ENV"
+          # A minimal valid skillset manifest so /skillset returns a manifest
+          # (not the empty-instance 404). JSON is valid YAML, so no indentation
+          # pitfalls inside the workflow block scalar.
+          mkdir -p "${{ runner.temp }}/fox-skillset"
+          printf '%s\n' '{"name": "fox-contract-probe", "version": "1.0.0", "contract_version": "2.0.0", "data_sources": [{"binding": "probe-source"}], "capabilities": {"web_search": true}}' \
+            > "${{ runner.temp }}/fox-skillset/skillset.yaml"
+          chmod 644 "${{ runner.temp }}/fox-skillset/skillset.yaml"
+          docker run -d \
+            --name contract-fox \
+            --cap-add=NET_ADMIN \
+            --device /dev/net/tun \
+            --sysctl net.ipv4.ip_forward=1 \
+            -e HERMES_WEBUI_PASSWORD="$HERMES_WEBUI_PASSWORD" \
+            -e FOX_PLANE_AUTH_SECRET="$FOX_PLANE_AUTH_SECRET" \
+            -e FOX_SKILLSET_PATH=/fox-contract/skillset.yaml \
+            -v "${{ runner.temp }}/fox-skillset/skillset.yaml:/fox-contract/skillset.yaml:ro" \
+            -p 127.0.0.1:8787:8787 \
+            "ghcr.io/fox-in-the-box-ai/cloud@$DIGEST"
+
+      - name: Probe the instance contract (7 surfaces, fail loud)
+        env:
+          # FOX_PLANE_AUTH_SECRET is inherited from $GITHUB_ENV (masked).
+          FOX_EXPECTED_VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          python3 scripts/contract_assert.py \
+            --base-url http://127.0.0.1:8787 \
+            --expected-version "$FOX_EXPECTED_VERSION"
+
+      - name: Container logs on failure
+        if: failure()
+        run: docker logs contract-fox || true
+
+      - name: Tear down
+        if: always()
+        run: docker rm -f contract-fox || true
+
   # ── Container :stable + :vX.Y.Z promotion ──────────────────────────────────
   # Decoupled from the GitHub Release job (#550) so that a failing Electron
   # build does not block :stable advancement. Operators using :stable get
@@ -165,7 +260,7 @@ jobs:
   # artifacts) follows once all platform builds succeed.
   promote-container:
     name: Promote container image
-    needs: [wait-for-container, trivy-release-gate]
+    needs: [wait-for-container, trivy-release-gate, contract-assert]
     runs-on: ubuntu-latest
 
     permissions:

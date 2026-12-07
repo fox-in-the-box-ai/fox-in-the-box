@@ -34,6 +34,8 @@ docker stop fitb-playwright && docker rm fitb-playwright && docker volume rm fit
 
 `smoke` and `validate` are **enforced required status checks** on `main` (flipped shortly after v0.7.15; the deferral pattern that let #331 ship broken for 6 releases is what forced it). Every PR must pass both before merge.
 
+Since #991 the PR `smoke` (and `release`) projects run against the **candidate image this PR built** — `build-container.yml` publishes a per-commit `ghcr.io/fox-in-the-box-ai/cloud:sha-<github.sha>` manifest on every PR, and the `smoke` job pulls that, never `:stable`. Smoking `:stable` meant validating a PR's new overlay against the _pre-merge_ webui, which is how #331 shipped broken across six releases. The job waits for `build-container.yml` to publish the candidate (the two workflows run concurrently; there is no hard cross-workflow `needs:`), so a failed container build surfaces as a failed `smoke`.
+
 ## File layout
 
 ```
@@ -67,17 +69,17 @@ checks the env var and bails when not set.
 
 `.github/workflows/playwright.yml` runs three jobs:
 
-| Job | Trigger | Matrix | Budget |
-|---|---|---|---|
-| `smoke` | PR | chromium only | ~5 min |
-| `full` | nightly cron 04:00 UTC | chromium + firefox + webkit × 4 shards | ~12 min/shard |
-| `electron-parity` | weekly cron Sun 04:00 UTC | macos + windows | ~1 min/OS (Phase 0 stub) |
+| Job               | Trigger                   | Matrix                                 | Image under test                     | Budget                   |
+| ----------------- | ------------------------- | -------------------------------------- | ------------------------------------ | ------------------------ |
+| `smoke`           | PR                        | chromium only (smoke + release)        | candidate `:sha-<github.sha>` (#991) | ~25 min incl. build wait |
+| `full`            | nightly cron 04:00 UTC    | chromium + firefox + webkit × 4 shards | `:stable`                            | ~12 min/shard            |
+| `electron-parity` | weekly cron Sun 04:00 UTC | macos + windows                        | n/a (Phase 0 stub)                   | ~1 min/OS (Phase 0 stub) |
 
 `electron-parity` is a **Phase 0 stub**: it verifies Playwright installs and lists tests on the macOS/Windows runners — it does not launch the Electron app (real parity specs are the open Phase 2 deferral). The `windows-real-smoke` workflow is likewise v1 container-only. `smoke` and `validate` are enforced required checks (see above).
 
 ### The `release` project
 
-`playwright.config.ts` registers a `release` project (testDir `./tests/release`) only when `FITB_RELEASE_E2E` is set. Run at release time against the candidate image:
+`playwright.config.ts` registers a `release` project (testDir `./tests/release`) only when `FITB_RELEASE_E2E` is set. Since #991 the PR `smoke` job runs it against the candidate image on every PR; run it the same way locally or at release time:
 
 ```bash
 FITB_RELEASE_E2E=1 pnpm exec playwright test --project=release
