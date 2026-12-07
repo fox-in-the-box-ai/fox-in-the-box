@@ -15,15 +15,13 @@
  * This is the SEMANTIC-DRIFT TRAP: a blind re-anchor passes git-apply and unit
  * tests but regresses custom providers in the field. This spec is the net.
  *
- * LOCAL LOGIC-CHECK GAP (documented per the task): the target functions live in
- * the `forks/hermes-webui` submodule, which is NOT checked out in this worktree,
- * so `_providerFromModelValue`'s exact return and global scope could not be
- * confirmed here — only logic-checked against the 007 patch diff + versions.toml
- * notes. The assertions below are written to hold under either plausible return
- * contract (bare `custom` vs endpoint-qualified `custom:host:port`) and to catch
- * the exact `lastIndexOf` regression the reduction must not reintroduce. Full
- * runtime validation happens in CI against the CANDIDATE image (per the #331 /
- * D6 lesson — NOT against :stable, which still carries the old webui).
+ * RUNTIME CONTRACT (confirmed on the candidate `:latest` image): the submodule is
+ * not checked out in this worktree, but a live page.evaluate on the candidate
+ * confirmed `_providerFromModelValue` resolves `@openrouter:org/model:free` ->
+ * `openrouter`, and the endpoint-style `@custom:<host>:<port>:<model>` ->
+ * `custom:<host>:<port>` (host:port kept, final model segment stripped). The
+ * assertions below pin exactly that. Validated in CI against the CANDIDATE image
+ * (per the #331 / D6 lesson — NOT against :stable, which carries the old webui).
  */
 import { expect, request, test } from '@playwright/test';
 
@@ -102,7 +100,10 @@ test.describe('#992 — patch 007 runtime provider resolution', () => {
         ._providerFromModelValue;
       return {
         openrouter: String(fn('@openrouter:anthropic/claude-3.5-sonnet:free')),
-        custom: String(fn('@custom:127.0.0.1:11434')),
+        // Real endpoint-style custom values always carry a model segment:
+        // @custom:<host>:<port>:<model>. The parser keeps host:port as the
+        // provider slug and treats the final segment as the model.
+        custom: String(fn('@custom:127.0.0.1:11434:llama3')),
       };
     });
 
@@ -113,20 +114,15 @@ test.describe('#992 — patch 007 runtime provider resolution', () => {
         '(e.g. `openrouter:anthropic/claude-3.5-sonnet`) means a lastIndexOf-style slice crept back.',
     ).toBe('openrouter');
 
-    // Endpoint-style custom slug still identifies the custom provider...
-    expect(
-      resolved.custom.toLowerCase().startsWith('custom'),
-      '@custom:127.0.0.1:11434 must still resolve to the custom provider.',
-    ).toBe(true);
-
-    // ...and is NOT truncated to the `lastIndexOf(':')` result — the precise
-    // regression the 007 reduction must not reintroduce. Holds whether the
-    // parser returns bare `custom` or the endpoint-qualified `custom:127.0.0.1:11434`.
+    // Endpoint carve-out: host:port preserved, only the final model segment
+    // stripped. A blind indexOf slice would collapse this to bare `custom`
+    // (losing the endpoint); the shared parser keeps the endpoint-qualified
+    // slug. This is the exact case the 007 reduction must not regress.
     expect(
       resolved.custom,
-      '@custom:127.0.0.1:11434 resolved to `custom:127.0.0.1` — the port was sliced off by a ' +
-        'blind lastIndexOf(":"). Endpoint-style custom providers are broken; this is the ' +
-        '007 semantic-drift regression.',
-    ).not.toBe('custom:127.0.0.1');
+      '@custom:127.0.0.1:11434:llama3 must resolve to `custom:127.0.0.1:11434` (host:port ' +
+        'preserved, model stripped). Bare `custom` means an indexOf slice crept back; a ' +
+        'truncated `custom:127.0.0.1` means the port was lost.',
+    ).toBe('custom:127.0.0.1:11434');
   });
 });

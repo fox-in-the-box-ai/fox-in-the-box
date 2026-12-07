@@ -23,11 +23,6 @@ const OVERLAY_ASSETS = [
   '/extensions/chat-model-preselect.js',
 ];
 
-// New in v0.7.29 — chicken-and-egg until :stable advances.
-const OVERLAY_ASSETS_V0729 = [
-  '/extensions/model-picker-filter.js',
-];
-
 test.describe('Phase 1 — static-overlay assets', () => {
   for (const path of OVERLAY_ASSETS) {
     test(`${path} served at /extensions/`, async ({ baseURL }) => {
@@ -47,16 +42,19 @@ test.describe('Phase 1 — static-overlay assets', () => {
   }
 });
 
-// Unskipped for #992: model-picker-filter.js has shipped since v0.7.29 and the
-// candidate image (v0.7.73) serves it — the chicken-and-egg is resolved.
-test.describe('Phase 1 — static-overlay assets v0.7.29+', () => {
-  for (const path of OVERLAY_ASSETS_V0729) {
-    test(`${path} served at /extensions/`, async ({ baseURL }) => {
-      const api = await request.newContext({ baseURL });
-      const res = await api.get(path);
-      expect(res.status(), `${path} must return 200`).toBe(200);
-      const body = await res.text();
-      expect(body.length, `${path} body is empty`).toBeGreaterThan(0);
-    });
-  }
+// #992: model-picker-filter.js was RETIRED in the v0.52.763 re-anchor (#304 —
+// git-rm'd and dropped from the injection list; upstream now filters the picker
+// natively). Pin the retirement: the asset must now 404, not 200.
+test.describe('Phase 1 — static-overlay retired assets (#304)', () => {
+  test('/extensions/model-picker-filter.js is no longer served (retired in #304)', async ({
+    baseURL,
+  }) => {
+    const api = await request.newContext({ baseURL });
+    const res = await api.get('/extensions/model-picker-filter.js');
+    expect(
+      res.status(),
+      '/extensions/model-picker-filter.js must 404 — it was retired in the v0.52.763 ' +
+        're-anchor (#304). A 200 means the asset or its injection crept back.',
+    ).toBe(404);
+  });
 });
