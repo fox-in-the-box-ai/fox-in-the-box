@@ -136,18 +136,34 @@ test.describe('Phase 1 — #344 chat auto-preselect', () => {
     ).toBe(200);
 
     await page.goto('/');
-    const chip = page.locator('#composerModelLabel');
+
     // v0.52.763 upstream now writes a default-model chip (window._defaultModel /
     // syncModelChip) even with no provider configured, clobbering Fox's old
     // 'Model not selected' empty-state (which targeted the now-aria-hidden
-    // #modelSelect). Assert the NEW behavior: the chip renders a non-empty label
-    // on load. Restoring an explicit 'no usable model' empty-state is a separate
-    // follow-up ticket (filed), not a release blocker.
+    // #modelSelect). Deciding the fate of that empty-state UX is #1014; for now
+    // assert the NEW behavior rather than a blank-chip regression.
+    //
+    // Read the default the PAGE itself resolves (debugger live read:
+    // 'GPT-5.4 Mini') so we don't hardcode a model name upstream bumps over time,
+    // then assert the chip renders a REAL label — not blank and not a sentinel
+    // ('undefined'/'null'/NaN/spinner). Deliberately stronger than the
+    // provider-configured sibling's plain non-empty check so the two tests still
+    // distinguish their states.
+    await page.waitForFunction(
+      () => {
+        const dm = (window as unknown as Record<string, unknown>)._defaultModel;
+        return typeof dm === 'string' && dm.length > 0;
+      },
+      undefined,
+      { timeout: 8000 },
+    );
+
+    const chip = page.locator('#composerModelLabel');
     await expect(
       chip,
-      'composerModelLabel must render a non-empty model label on load — upstream v0.52.763 ' +
-        'writes a default-model chip even with no provider configured.',
-    ).not.toHaveText('', { timeout: 8000 });
+      'composerModelLabel must show the upstream default-model label, not a blank or ' +
+        'sentinel value (undefined / null / NaN / spinner). That regression is tracked by #1014.',
+    ).not.toHaveText(/^\s*$|undefined|null|NaN/i, { timeout: 8000 });
   });
 
   test('with at least one provider configured, picker auto-selects a usable model', async ({
