@@ -114,14 +114,14 @@ test.describe('Phase 1 — #337 Ollama tile always present (v0.7.18+)', () => {
   });
 });
 
-// ── Phase 1 — #344 chat auto-preselect (v0.7.20+, SKIPPED) ─────────────────
-// v0.7.21 STATUS: the #344 FIX shipped in v0.7.20 via the
-// chat-model-preselect.js extension (which uses exactly "Model not selected"
-// for empty state — matches the regex below). However these tests still
-// Hooks landed in v0.7.29 but CI :stable is pre-v0.7.29 — returning 404.
-// Unskip once :stable advances to v0.7.29+.
-test.describe.skip('Phase 1 — #344 chat auto-preselect (unskip when :stable >= v0.7.29)', () => {
-  test('with NO providers configured, picker chip shows explicit empty state', async ({
+// ── Phase 1 — #344 chat auto-preselect (LIVE on candidate) ─────────────────
+// Unskipped for #992: the #344 fix shipped in v0.7.20 (chat-model-preselect.js,
+// which uses exactly "Model not selected" for empty state — matches the regex
+// below) and the /test/skip-onboarding + /test/seed-provider hooks these tests
+// need landed in v0.7.29. The candidate image (v0.7.73) satisfies both, so the
+// chicken-and-egg that kept this parked is resolved.
+test.describe('Phase 1 — #344 chat auto-preselect', () => {
+  test('with NO providers configured, picker chip shows the upstream default-model label', async ({
     page,
     baseURL,
   }) => {
@@ -136,12 +136,29 @@ test.describe.skip('Phase 1 — #344 chat auto-preselect (unskip when :stable >=
     ).toBe(200);
 
     await page.goto('/');
+
+    // v0.52.763 upstream now writes a default-model chip (via syncModelChip)
+    // even with no provider configured, clobbering Fox's old 'Model not
+    // selected' empty-state (which targeted the now-aria-hidden #modelSelect).
+    // Deciding the fate of that empty-state UX is #1014; for now assert the NEW
+    // behavior rather than a blank-chip regression.
+    //
+    // Assert ONLY on the observable chip DOM — no dependency on a window.*
+    // internal (window._defaultModel is not reliably a global at v0.52.763).
+    // The chip must render a real label: non-empty and not a sentinel.
+    // Deliberately stronger than the provider-configured sibling's plain
+    // non-empty check so the two tests still distinguish their states.
     const chip = page.locator('#composerModelLabel');
     await expect(
       chip,
-      'composerModelLabel must contain explicit empty-state copy when no providers configured. ' +
-        'A blank label is the v0.7.19 bug #344 is filed against.',
-    ).toContainText(/model not selected|no model|select.*model/i, { timeout: 8000 });
+      'composerModelLabel must render the upstream default-model label on load, not a ' +
+        'blank chip. A blank chip is the regression #1014 tracks.',
+    ).not.toHaveText(/^\s*$/, { timeout: 8000 });
+    await expect(
+      chip,
+      'composerModelLabel must not render a sentinel value (undefined / null / NaN) — ' +
+        'that would be a broken default-model chip.',
+    ).not.toHaveText(/^\s*(undefined|null|NaN)\s*$/i, { timeout: 8000 });
   });
 
   test('with at least one provider configured, picker auto-selects a usable model', async ({

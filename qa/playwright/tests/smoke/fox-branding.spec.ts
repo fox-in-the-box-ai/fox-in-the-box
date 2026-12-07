@@ -15,10 +15,11 @@
  */
 import { test, expect, request } from '@playwright/test';
 
-// ── Class injection content check (chicken-and-egg until :stable = v0.7.23+) ─
-// CI :stable is pre-v0.7.23 and fox-overlay.js still contains only the
-// comment line. Unskip when :stable advances to v0.7.23 (this PR's build).
-test.describe.skip('Phase 1 — fox-overlay.js class injection (unskip when :stable >= v0.7.23)', () => {
+// ── Class injection content check (LIVE on candidate) ───────────────────────
+// Unskipped for #992: fox-overlay.js has carried the classList.add call since
+// v0.7.23, and the candidate image (v0.7.73) ships it — the chicken-and-egg
+// against a pre-v0.7.23 :stable is resolved.
+test.describe('Phase 1 — fox-overlay.js class injection', () => {
   test('fox-overlay.js contains the .fox-in-the-box classList.add call', async ({ baseURL }) => {
     const api = await request.newContext({ baseURL });
     const res = await api.get('/extensions/fox-overlay.js');
