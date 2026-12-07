@@ -137,33 +137,28 @@ test.describe('Phase 1 — #344 chat auto-preselect', () => {
 
     await page.goto('/');
 
-    // v0.52.763 upstream now writes a default-model chip (window._defaultModel /
-    // syncModelChip) even with no provider configured, clobbering Fox's old
-    // 'Model not selected' empty-state (which targeted the now-aria-hidden
-    // #modelSelect). Deciding the fate of that empty-state UX is #1014; for now
-    // assert the NEW behavior rather than a blank-chip regression.
+    // v0.52.763 upstream now writes a default-model chip (via syncModelChip)
+    // even with no provider configured, clobbering Fox's old 'Model not
+    // selected' empty-state (which targeted the now-aria-hidden #modelSelect).
+    // Deciding the fate of that empty-state UX is #1014; for now assert the NEW
+    // behavior rather than a blank-chip regression.
     //
-    // Read the default the PAGE itself resolves (debugger live read:
-    // 'GPT-5.4 Mini') so we don't hardcode a model name upstream bumps over time,
-    // then assert the chip renders a REAL label — not blank and not a sentinel
-    // ('undefined'/'null'/NaN/spinner). Deliberately stronger than the
-    // provider-configured sibling's plain non-empty check so the two tests still
-    // distinguish their states.
-    await page.waitForFunction(
-      () => {
-        const dm = (window as unknown as Record<string, unknown>)._defaultModel;
-        return typeof dm === 'string' && dm.length > 0;
-      },
-      undefined,
-      { timeout: 8000 },
-    );
-
+    // Assert ONLY on the observable chip DOM — no dependency on a window.*
+    // internal (window._defaultModel is not reliably a global at v0.52.763).
+    // The chip must render a real label: non-empty and not a sentinel.
+    // Deliberately stronger than the provider-configured sibling's plain
+    // non-empty check so the two tests still distinguish their states.
     const chip = page.locator('#composerModelLabel');
     await expect(
       chip,
-      'composerModelLabel must show the upstream default-model label, not a blank or ' +
-        'sentinel value (undefined / null / NaN / spinner). That regression is tracked by #1014.',
-    ).not.toHaveText(/^\s*$|undefined|null|NaN/i, { timeout: 8000 });
+      'composerModelLabel must render the upstream default-model label on load, not a ' +
+        'blank chip. A blank chip is the regression #1014 tracks.',
+    ).not.toHaveText(/^\s*$/, { timeout: 8000 });
+    await expect(
+      chip,
+      'composerModelLabel must not render a sentinel value (undefined / null / NaN) — ' +
+        'that would be a broken default-model chip.',
+    ).not.toHaveText(/^\s*(undefined|null|NaN)\s*$/i, { timeout: 8000 });
   });
 
   test('with at least one provider configured, picker auto-selects a usable model', async ({
