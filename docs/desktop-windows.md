@@ -45,9 +45,8 @@ let the installer recreate it on next install.
 ## First-run browser URL
 
 The desktop app opens **`http://127.0.0.1:8787/`** (the WebUI root) after the
-container is healthy; first-run setup is the native hermes-webui flow. The
-former Fox custom setup wizard and its `/setup` route were removed in favor
-of the native flow.
+container is healthy; on first run it redirects to the Fox `/setup` onboarding
+wizard (patch 003 onboarding-redirect).
 
 ## Resolved desktop issues (fixed on main, ship with the next release)
 
