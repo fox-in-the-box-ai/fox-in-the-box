@@ -31,6 +31,15 @@ On AWS VMs, the instance metadata service (IMDS) makes the machine's default ins
 
 `packages/integration/requirements.lock` is itself a supply-chain control: 96 exact pins for every Python package in the container, consumed as a pip **constraints** file (`-c`) at build time so transitive resolution cannot drift silently between builds; the amd64 smoke job compares the image freeze against the lock (warning-only today — hard-gate + arm64 coverage tracked in #795).
 
+### Application-level advisories (not SCA-visible)
+
+Two advisories against the bundled Hermes Agent are **application-level GHSAs in upstream's own code**. Trivy and Dependabot are software-composition (SCA) tools that scan package versions, so neither surfaces an application-logic advisory — these are triaged by hand against Fox's single-tenant threat model:
+
+- **GHSA-8hwc-9vw4-p6q9** (#984 — messaging-gateway `/goal gate` host-shell command injection): already fixed at the pinned agent build, and the vulnerable delivery path is **not reachable** in Fox. The messaging-platform extras (telegram/discord/slack/matrix) that would carry `/goal gate` over a chat surface are not installed.
+- **GHSA-p22p-9ph6-gmrh** (#972 — Bot-Desktop terminal-backend env-var injection): the vulnerable surface is **not reachable** in Fox — the desktop bot is copied into the image but never started by supervisord. The code-level fix lands with the agent platform migration (#989).
+
+Both are closed with written reachability evidence rather than an SCA version bump, because an SCA scanner cannot see an application-logic advisory in the first place.
+
 ### Triage policy for container-scan (Trivy) alert categories
 
 The following categories recur in container scans and are triaged against Fox's threat model; the reasoning applies to future alerts of the same class, not to a fixed count of open ones.
