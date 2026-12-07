@@ -14,9 +14,20 @@ on:
   # never touch qa/playwright/** or packages/fox-overlay/**) would never
   # trigger the workflow, never post a status, and the required check would
   # block merge forever (the chicken-and-egg that bit PR #354). Trade: every
-  # PR pays ~3 min for Playwright smoke against :stable, even docs-only PRs.
-  # Acceptable cost for an unconditional gate.
+  # PR pays for a Playwright smoke run, even docs-only PRs. Acceptable cost
+  # for an unconditional gate.
+  #
+  # As of #991 the PR smoke runs against the CANDIDATE image this PR built
+  # (build-container.yml's per-commit `sha-<github.sha>` manifest), NOT
+  # :stable. build-container.yml is likewise unfiltered on pull_request, so
+  # the candidate is always published for every PR — docs-only included —
+  # which keeps this gate unconditional while closing the #331 trap (smoke
+  # used to validate new overlays against the OLD, pre-merge webui on :stable).
   pull_request:
+    # Scoped to main to match build-container.yml: the candidate is only
+    # built for PRs targeting main, so a PR to any other base would have no
+    # candidate image to smoke.
+    branches: [main]
   schedule:
     # Nightly full (chromium + firefox + webkit × 4 shards) — 04:00 UTC
     - cron: '0 4 * * *'
@@ -30,13 +41,21 @@ concurrency:
 
 jobs:
   smoke:
-    # PR-triggered smoke — chromium only, ~5 min budget. Intended REQUIRED
-    # check as of v0.7.15 — the workflow can't enforce that itself
-    # (branch-protection is a GitHub-UI setting), so maintainers must flip
-    # it. See qa/playwright/README.md "Required CI checks" for the steps.
+    # PR-triggered smoke — chromium only. REQUIRED check as of v0.7.15 — the
+    # workflow can't enforce that itself (branch-protection is a GitHub-UI
+    # setting), so maintainers must flip it. See qa/playwright/README.md
+    # "Required CI checks" for the steps.
+    #
+    # #331/#991: this job runs the smoke + release projects against the
+    # CANDIDATE image built on THIS PR (build-container.yml's per-commit
+    # `sha-<github.sha>` manifest), not :stable. build-container.yml runs
+    # concurrently; the candidate manifest only exists once its build+merge
+    # finishes, so the resolve step below polls GHCR for it (there is no
+    # hard cross-workflow `needs:` — the dependency is a bounded wait). The
+    # budget grew from ~5 min to accommodate that wait.
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -68,8 +87,46 @@ jobs:
         working-directory: qa/playwright
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: Pull :stable container
-        run: docker pull ghcr.io/fox-in-the-box-ai/cloud:stable
+      - name: Resolve the image under test
+        id: image
+        env:
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/fox-in-the-box-ai/cloud"
+          if [[ "$EVENT" == "pull_request" ]]; then
+            # The candidate image build-container.yml built for THIS PR
+            # (#331/#991). NEVER :stable — that is the pre-merge webui the
+            # PR is replacing, so smoking it validates new overlays against
+            # OLD code (the exact trap that shipped #331 broken for 6
+            # releases). github.sha is identical in both workflows for one
+            # pull_request event, so this tag is a safe per-PR handle (the
+            # :dev tag is mutable — a concurrent PR overwrites it).
+            REF="${IMAGE}:sha-${SHA}"
+            echo "ref=$REF" >> "$GITHUB_OUTPUT"
+            # build-container.yml runs concurrently; its merge job publishes
+            # this manifest only once both arches build (~6-12 min). Poll
+            # until it exists, then pull. If the build failed the tag never
+            # appears and this step fails loud — you cannot e2e an image that
+            # did not build, and falling back to :stable would silently
+            # re-open #331.
+            for attempt in $(seq 1 80); do
+              if docker pull "$REF" >/dev/null 2>&1; then
+                echo "Candidate image available after ${attempt} poll(s): $REF"
+                exit 0
+              fi
+              echo "  waiting for build-container.yml to publish $REF ... (${attempt}/80)"
+              sleep 15
+            done
+            echo "::error::Candidate image $REF never appeared within ~20 min — build-container.yml did not finish publishing this PR's build (or its build failed). Refusing to fall back to :stable (see #331)."
+            exit 1
+          else
+            # Manual workflow_dispatch has no PR candidate — smoke :stable.
+            REF="${IMAGE}:stable"
+            echo "ref=$REF" >> "$GITHUB_OUTPUT"
+            docker pull "$REF"
+          fi
 
       - name: Start container
         run: |
@@ -79,7 +136,7 @@ jobs:
             -e FITB_TEST_MODE=1 \
             -p 127.0.0.1:8801:8787 \
             -v fitb-playwright-data:/data \
-            ghcr.io/fox-in-the-box-ai/cloud:stable
+            "${{ steps.image.outputs.ref }}"
 
       - name: Wait for /health
         run: |
@@ -99,6 +156,17 @@ jobs:
         env:
           PLAYWRIGHT_BASE_URL: http://127.0.0.1:8801
         run: pnpm test:e2e:smoke
+
+      - name: Run release project
+        # #991: the release project (tests/release) must validate the
+        # candidate too, not :stable. It is CI-safe without a provider key —
+        # it asserts contract surfaces (e.g. /readyz exposes a memory
+        # component in any ready|off|error state), not live memory activation.
+        working-directory: qa/playwright
+        env:
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:8801
+          FITB_RELEASE_E2E: '1'
+        run: pnpm exec playwright test --project=release
 
       - name: Upload report on failure
         if: failure()
