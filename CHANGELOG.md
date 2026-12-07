@@ -9,6 +9,23 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.7.73] — 2026-12-07
+
+### Changed
+
+- Re-anchored the bundled web UI overlay from upstream `v0.52.113` to `v0.52.763`. All static patches were regenerated against the new upstream tree and the runtime monkey-patches re-verified; the assistant runtime (agent) is unchanged. (#987, #1007)
+- Retired three overlay pieces now handled upstream or no longer needed: the `008-routes-colon-split` static patch (upstream fixed the model-id colon split in #6722), the `auth_body_drain` runtime shim (upstream now drains on `check_auth_or_close`), and `model-picker-filter.js` (the model-dropdown filter the upstream picker now covers, #304). (#1007)
+- Redesigned the custom-provider model-id parser so endpoint-style selectors (`custom:host:port`) resolve to the correct provider while colon-bearing model ids still parse — replacing the previous blind index-split that regressed endpoint-style custom providers. (#1007)
+
+### Fixed
+
+- A non-object or malformed JSON request body sent to an overlay POST endpoint (onboarding, custom-providers, and the other seven overlay routes) now returns a clean `400 {"error":"Request body must be a JSON object"}` instead of a `500`. Upstream `v0.52.763` tightened `read_body` to raise on a non-object body; the overlay's request-shape guard now distinguishes that from the body-size-limit error and only re-raises the latter. The 20 MB request-body cap is preserved — an oversized body still fails loud and drops the connection rather than being accepted. (#901)
+
+### Infrastructure
+
+- The PR end-to-end (Playwright) suite now runs against the candidate image built from the pull request (`:sha-<sha>`) rather than the previously released image, so a UI regression introduced by a PR is caught on that PR instead of after release. (#992, #1005)
+- The release pipeline now asserts, before publishing, that the artifact it is about to release was produced from the tagged commit (producer contract-assert gate). (#1006)
+
 ## [0.7.72] — 2026-09-24
 
 ### Security
