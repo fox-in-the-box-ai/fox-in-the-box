@@ -19,9 +19,10 @@ Before tagging anything:
 - [ ] All issues for this release closed in GitHub
 - [ ] PR merged to `main` with all the changes
 - [ ] **`qa/SMOKE_CHECKLIST.md` run end-to-end against a fresh container built from `main`**
+- [ ] **Playwright `smoke` + `release` ran against the candidate image (the PR build), not `:stable`** — on a bump PR `:stable` is still the pre-bump content, so pointing e2e at it validates the overlay against the old upstream (the #331 trust gap)
 - [ ] CHANGELOG entry drafted in concise / sectioned style (see prior releases for tone — `Fixed`/`Added`/`What's next`)
 
-**Memory hard gate (standing rule, established v0.7.60):** any release that changes the memory subsystem (mem0 plugin, embed-server, provider resolution, `/readyz` memory component) must run the real-container smoke with a **real provider key** against the release-candidate image — memory READY line, store/recall round trip, embed-server kill/recovery, keyless OFF state, offline embeddings — and record it in `qa/SMOKE_LOG.md` without a Bypass reason for those steps. Precedent: the v0.7.60 entry (13/14 steps, Anthropic wire path documented-skip).
+**Memory hard gate (standing rule, established v0.7.60):** any release that changes the memory subsystem (mem0 plugin, embed-server, provider resolution, `/readyz` memory component) must run the real-container smoke with a **real provider key** against the release-candidate image — memory READY line, store/recall round trip, embed-server kill/recovery, keyless OFF state, offline embeddings — and record it in `qa/SMOKE_LOG.md` without a Bypass reason for those steps. Precedent: the v0.7.60 entry (13/14 steps, Anthropic wire path documented-skip). A **webui-only release** (an upstream webui pin bump plus overlay re-anchor, with the memory subsystem untouched) does **not** trigger this gate — the memory hard-gate rows belong to releases that change the memory stack, such as the agent / mem0 cutover.
 
 **CI-enforced release gates (in `release.yml`):** the tag build refuses to publish unless (a) `qa/SMOKE_LOG.md` has a `## vX.Y.Z` entry whose body contains at least one `- [x]` line OR an explicit `Bypass reason:` line (v0.7.15 header gate + v0.7.19 body gate), and (b) `CHANGELOG.md` has a matching `[X.Y.Z]` entry. An empty smoke entry fails the release.
 
@@ -72,6 +73,8 @@ The `release.yml` workflow runs automatically on tag push. Its job graph: `build
 
 Use this when the only change is bumping a pinned upstream tag in `packages/fox-overlay/versions.toml` (typically via the auto-issue opened by `upstream-watch.yml`). The Fox VERSION does NOT bump; instead, `build-container.yml` auto-retags `:stable` to the new digest after merge.
 
+> **When NOT to use Flow B.** Option B has **no blocking Trivy gate** (the PR scan is non-blocking and runs against the old `:stable`) and performs **no `.deb`/apt rebuild**. Use Flow A (tagged release) when the bump touches security-class patches, boot-path anchors, or any redesign-grade overlay work — otherwise unvetted code reaches `:stable` and bare-metal (`.deb`/apt) users are stranded on the old runtime. See [`docs/architecture/upstream-overlay.md` → "Versioning policy (Option B)"](architecture/upstream-overlay.md#versioning-policy-option-b).
+
 ```bash
 # 1. Branch + bump
 git checkout main && git pull --ff-only
@@ -108,7 +111,7 @@ gh pr merge <PR#> --squash --subject "bump(upstream): webui vX.Y.W → vX.Y.Z (c
 
 **Verify the advance actually happened.** The `:stable` auto-bump runs in the merge-push's `build-container.yml` run on `main` — if that run fails (infra flake on checkout, builder outage), the advance is silently skipped while the PR's own CI stays green. A failed or cancelled main-push run now fires a rolling `[main-push]` `ci-health` issue naming the consequences; the fix is `gh run rerun <run-id> --failed` and confirming the merge job completes. This class bit for real on #740 (429 flake → `:stable` served the pre-bump image for ~6 hours).
 
-See [`docs/architecture/upstream-overlay.md`](architecture/upstream-overlay.md) → "Versioning policy (Option B)" for the design rationale.
+See [`docs/architecture/upstream-overlay.md` → "Versioning policy (Option B)"](architecture/upstream-overlay.md#versioning-policy-option-b) for the design rationale.
 
 ## Release-freeze windows (`.release-freeze` marker)
 
