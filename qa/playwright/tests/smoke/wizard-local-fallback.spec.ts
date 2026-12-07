@@ -97,9 +97,11 @@ test.describe('Phase 1 — wizard local-fallback API surface', () => {
   });
 });
 
-// Hooks landed in v0.7.29 but CI :stable is pre-v0.7.29 — /test/inject-failure
-// returns 404 on current :stable. Unskip once :stable advances to v0.7.29+.
-test.describe.skip('Phase 1 — #336 local-fallback error UX (unskip when :stable >= v0.7.29)', () => {
+// Unskipped for #992: the /test/inject-failure hook landed in v0.7.29 and the
+// candidate image (v0.7.73) registers it (enable() returns the injected kind in
+// its `error`/`errors` fields). The chicken-and-egg against a pre-v0.7.29
+// :stable is resolved.
+test.describe('Phase 1 — #336 local-fallback error UX', () => {
   test('enable() failure response includes a non-empty `error` string', async ({ baseURL }) => {
     const api = await request.newContext({ baseURL });
     // Reset state first, then arm the failure injection.

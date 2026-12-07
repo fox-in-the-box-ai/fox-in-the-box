@@ -114,13 +114,13 @@ test.describe('Phase 1 — #337 Ollama tile always present (v0.7.18+)', () => {
   });
 });
 
-// ── Phase 1 — #344 chat auto-preselect (v0.7.20+, SKIPPED) ─────────────────
-// v0.7.21 STATUS: the #344 FIX shipped in v0.7.20 via the
-// chat-model-preselect.js extension (which uses exactly "Model not selected"
-// for empty state — matches the regex below). However these tests still
-// Hooks landed in v0.7.29 but CI :stable is pre-v0.7.29 — returning 404.
-// Unskip once :stable advances to v0.7.29+.
-test.describe.skip('Phase 1 — #344 chat auto-preselect (unskip when :stable >= v0.7.29)', () => {
+// ── Phase 1 — #344 chat auto-preselect (LIVE on candidate) ─────────────────
+// Unskipped for #992: the #344 fix shipped in v0.7.20 (chat-model-preselect.js,
+// which uses exactly "Model not selected" for empty state — matches the regex
+// below) and the /test/skip-onboarding + /test/seed-provider hooks these tests
+// need landed in v0.7.29. The candidate image (v0.7.73) satisfies both, so the
+// chicken-and-egg that kept this parked is resolved.
+test.describe('Phase 1 — #344 chat auto-preselect', () => {
   test('with NO providers configured, picker chip shows explicit empty state', async ({
     page,
     baseURL,

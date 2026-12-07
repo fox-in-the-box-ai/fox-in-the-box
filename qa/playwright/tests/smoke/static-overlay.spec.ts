@@ -47,8 +47,9 @@ test.describe('Phase 1 — static-overlay assets', () => {
   }
 });
 
-// Unskip once :stable >= v0.7.29 (these files added in this PR).
-test.describe.skip('Phase 1 — static-overlay assets v0.7.29+ (unskip when :stable advances)', () => {
+// Unskipped for #992: model-picker-filter.js has shipped since v0.7.29 and the
+// candidate image (v0.7.73) serves it — the chicken-and-egg is resolved.
+test.describe('Phase 1 — static-overlay assets v0.7.29+', () => {
   for (const path of OVERLAY_ASSETS_V0729) {
     test(`${path} served at /extensions/`, async ({ baseURL }) => {
       const api = await request.newContext({ baseURL });
