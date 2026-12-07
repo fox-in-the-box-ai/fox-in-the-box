@@ -1,6 +1,6 @@
 # ADR-0003 — Producer contract-assert gate + fox-fleet conformance repoint
 
-- Status: **Proposed** (pending founder O3; cross-repo — also recorded in fox-private-docs/architecture)
+- Status: **Accepted** (founder approved O3 on 2026-12-07; cross-repo — also to be recorded in fox-private-docs/architecture)
 - Date: 2026-12-07
 - Tracking: #993 (producer gate), epic #987
 

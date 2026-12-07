@@ -1,6 +1,6 @@
 # ADR-0001 — hermes-agent upgrade is a platform migration, not a version bump
 
-- Status: **Proposed** (pending founder decisions O1, O2)
+- Status: **Accepted** (founder approved O1, O2 on 2026-12-07 — scoped not emergency; interim CalVer pin now, defer 3.14/uv-Nix)
 - Date: 2026-12-07
 - Tracking: epic #988 (interim pin), epic #989 (3.14/uv-Nix), #983/#984/#972
 
