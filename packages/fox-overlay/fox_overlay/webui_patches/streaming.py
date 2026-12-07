@@ -143,7 +143,7 @@ def apply() -> None:
                 "                        # fall through to normal post-result persistence below.\n"
                 "                        pass\n"
                 "                    else:\n"
-                "                        _error_payload = _provider_error_payload(\n",
+                "                        _result_public_error = _err_str or f'{_err_label}.'\n",
 
                 "                    if _assistant_added:\n"
                 "                        # Self-heal succeeded: messages are already merged into s,\n"
@@ -179,7 +179,7 @@ def apply() -> None:
                 "                                        return\n"
                 "                        except Exception:\n"
                 "                            logger.exception('[fox-overlay] silent failover (success path) failed; falling through to upstream apperror')\n"
-                "                        _error_payload = _provider_error_payload(\n",
+                "                        _result_public_error = _err_str or f'{_err_label}.'\n",
             ),
             # ── (3) FITB#303 silent failover — exception path ──
             # Splice just before _provider_error_payload(err_str, _exc_type,
@@ -190,7 +190,7 @@ def apply() -> None:
                 "        else:\n"
                 "            _exc_label, _exc_type, _exc_hint = 'Error', 'error', ''\n"
                 "\n"
-                "        _error_payload = _provider_error_payload(err_str, _exc_type, _exc_hint)\n",
+                "        if _exc_is_compression_snapshot_stale:\n",
 
                 "        else:\n"
                 "            _exc_label, _exc_type, _exc_hint = 'Error', 'error', ''\n"
@@ -216,7 +216,7 @@ def apply() -> None:
                 "        except Exception:\n"
                 "            logger.exception('[fox-overlay] silent failover (exception path) failed; falling through to upstream apperror')\n"
                 "\n"
-                "        _error_payload = _provider_error_payload(err_str, _exc_type, _exc_hint)\n",
+                "        if _exc_is_compression_snapshot_stale:\n",
             ),
         ],
         sentinel=_RUN_AGENT_STREAMING_SENTINEL,

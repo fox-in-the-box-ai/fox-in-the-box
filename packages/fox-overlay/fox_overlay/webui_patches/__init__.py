@@ -41,10 +41,12 @@ def apply_all() -> None:
     streaming.apply()
     from . import auth
     auth.apply()
-    from . import auth_body_drain
-    auth_body_drain.apply()
+    # auth_body_drain retired in the v0.52.763 bump: upstream now ships
+    # check_auth_or_close (api/auth.py), which arms close_connection only when
+    # the request declares a body. Fox's unconditional wrapper re-introduced the
+    # body-less over-close bug upstream just fixed, so it is dropped.
     from . import csrf
     csrf.apply()
     from . import providers
     providers.apply()
-    _log.warning("[fox-overlay] webui_patches.apply_all() complete (%d patch modules)", 6)
+    _log.warning("[fox-overlay] webui_patches.apply_all() complete (%d patch modules)", 5)

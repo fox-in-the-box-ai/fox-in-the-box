@@ -1,37 +1,23 @@
 diff --git a/static/ui.js b/static/ui.js
-index 809563e7..d6b9fcac 100644
+index bdd22de74..08bc02227 100644
 --- a/static/ui.js
 +++ b/static/ui.js
-@@ -2830,12 +2830,12 @@ function _getOptionProviderId(opt){
-     return group.dataset.provider;
-   }
-   const value=String(opt.value||'');
--  if(value.startsWith('@') && value.includes(':')) return value.slice(1,value.lastIndexOf(':'));
-+  if(value.startsWith('@') && value.includes(':')) return value.slice(1,value.indexOf(':'));
-   return '';
- }
- function _providerFromModelValue(modelId){
-   const value=String(modelId||'').trim();
--  if(value.startsWith('@')&&value.includes(':')) return value.slice(1,value.lastIndexOf(':'));
-+  if(value.startsWith('@')&&value.includes(':')) return value.slice(1,value.indexOf(':'));
-   return '';
- }
- function _modelPickerOptionIdentity(modelId, providerId){
-@@ -3190,7 +3190,7 @@ function _findModelInDropdown(modelId, sel, preferredProviderId){
-   let explicitProvider='';
+@@ -5514,11 +5514,14 @@ function _findModelInDropdown(modelId, sel, preferredProviderId){
+     .replace(/^[^/]+\//,'')
+     .replace(/-/g,'.');
+   const target=norm(modelId);
+-  let explicitProvider='';
++  // Fox colon-split fix: derive the explicit provider via _providerFromModelValue
++  // so a multi-colon model id (e.g. @openrouter:org/model:free) resolves to the
++  // provider only, and the @custom:<host>:<port> endpoint carve-out is preserved.
++  // A blind slice (lastIndexOf OR indexOf) regresses one case or the other; the
++  // shared parser is the single source of truth (upstream already routes its
++  // sibling model-resolution helpers through it).
    const rawModel=String(modelId||'');
-   if(rawModel.startsWith('@')&&rawModel.includes(':')){
+-  if(rawModel.startsWith('@')&&rawModel.includes(':')){
 -    explicitProvider=rawModel.slice(1,rawModel.lastIndexOf(':'));
-+    explicitProvider=rawModel.slice(1,rawModel.indexOf(':'));
-   }
+-  }
++  const explicitProvider=_providerFromModelValue(rawModel);
    const preferred=String(preferredProviderId||explicitProvider||'').toLowerCase();
+   const isOpenRouterRoute=preferred==='openrouter'&&(rawModel.includes('/')||rawModel.startsWith('@'));
    if(preferred){
-@@ -6939,7 +6939,7 @@ function getModelLabel(modelId){
-   //   @custom:qwen397b-64k               -> qwen397b-64k
-   if(rawId.startsWith('@custom:')){
-     const rest=rawId.slice('@custom:'.length);
--    if(rest.includes(':')) return rest.slice(rest.lastIndexOf(':')+1)||rawId;
-+    if(rest.includes(':')) return rest.slice(rest.indexOf(':')+1)||rawId;
-     if(rest.includes('/')) return rest.slice(rest.indexOf('/')+1)||rawId;
-     return rest||rawId;
-   }
