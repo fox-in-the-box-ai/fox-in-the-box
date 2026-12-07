@@ -114,13 +114,16 @@ class _RealHandler:
     the response body to ``wfile`` and records the status via ``send_response``.
     """
 
-    def __init__(self, raw: bytes, *, content_length=None):
+    def __init__(self, raw: bytes, *, content_length=None, close_connection=False):
         self.rfile = io.BytesIO(raw)
         cl = len(raw) if content_length is None else content_length
         self.headers = {"Content-Length": str(cl)}
         self.wfile = io.BytesIO()
         self.status = None
-        self.close_connection = False
+        # BaseHTTPRequestHandler.parse_request sets this from the request's HTTP
+        # version / Connection header BEFORE the handler body runs, so a caller
+        # can pre-set it to model an HTTP/1.0 or `Connection: close` request.
+        self.close_connection = close_connection
 
     def send_response(self, status):
         self.status = status
@@ -163,7 +166,38 @@ def test_real_non_object_body_returns_400(raw):
     assert json.loads(h.wfile.getvalue()) == {
         "error": "Request body must be a JSON object"
     }
-    assert h.close_connection is False  # non-object raise does NOT drop the socket
+    assert h.close_connection is False  # a shape error does NOT drop the socket
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'["x"]',
+        b"42",
+        b'"astring"',
+        b"null",
+        b"{not valid json",
+    ],
+)
+def test_real_shape_error_returns_400_even_when_close_connection_preset(raw):
+    """#1015 review regression: ``BaseHTTPRequestHandler.parse_request`` sets
+    ``close_connection=True`` for any HTTP/1.0 or ``Connection: close`` request
+    BEFORE the handler runs (and upstream ``check_auth_or_close`` toggles it
+    too). A guard that re-raised whenever ``close_connection`` is set would 500
+    every non-keep-alive client on a shape error — the exact #901 regression.
+    The discriminator must key on read_body's own error message, not the HTTP
+    flag, so a shape error still yields a 400 regardless of the flag's state."""
+    require_object_body = _real_guard()
+    h = _RealHandler(raw, close_connection=True)
+    result = require_object_body(h)
+    assert result is None
+    assert h.status == 400
+    assert json.loads(h.wfile.getvalue()) == {
+        "error": "Request body must be a JSON object"
+    }
+    # The 400 is written DESPITE the HTTP-layer flag being set; the guard does
+    # not key on it, and does not clear it either.
+    assert h.close_connection is True
 
 
 def test_real_invalid_json_body_returns_400():
