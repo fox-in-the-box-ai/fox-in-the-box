@@ -713,8 +713,12 @@ jobs:
       - name: "Phase A: _WELL_KNOWN/_POOL_ID_MAP sync assertions (in-image, hard-fail)"
         run: |
           set -euo pipefail
+          # Agent deps (ruamel/httpx/protobuf) live in the uv venv, not system
+          # site-packages (py3.14 + uv migration), so the in-image self-test must
+          # run the venv interpreter — the same one supervisord uses via venv_bin
+          # on PATH. The test inserts the agent source dir on sys.path itself.
           docker exec selftest-fox \
-            python3 /app/fox-overlay/tests/image_selftest_phase_a.py
+            /app/hermes-agent/.venv/bin/python3 /app/fox-overlay/tests/image_selftest_phase_a.py
 
       - name: "Phase B: real memory activation with a stub key"
         run: |
@@ -730,7 +734,7 @@ jobs:
             -e PYTHONPATH=/data/apps/hermes-agent \
             -e MEM0_TELEMETRY=False \
             -e OPENROUTER_API_KEY=sk-or-selftest-stub-key \
-            selftest-fox python3 -m plugins.memory.mem0_oss.preflight)
+            selftest-fox /app/hermes-agent/.venv/bin/python3 -m plugins.memory.mem0_oss.preflight)
           echo "$OUT"
           LINES=$(echo "$OUT" | grep -cE '^memory: (READY|OFF|ERROR)' || true)
           if [[ "$LINES" != "1" ]]; then
@@ -772,7 +776,7 @@ jobs:
             -e PYTHONPATH=/data/apps/hermes-agent \
             -e MEM0_TELEMETRY=False \
             -e OPENROUTER_API_KEY=sk-or-selftest-stub-key \
-            selftest-fox python3 /app/fox-overlay/tests/image_selftest_phase_b.py
+            selftest-fox /app/hermes-agent/.venv/bin/python3 /app/fox-overlay/tests/image_selftest_phase_b.py
           echo "✅ real memory activation verified (pinned LLM, armed tripwire, local search op)"
 
       - name: Container logs (always — debug)
