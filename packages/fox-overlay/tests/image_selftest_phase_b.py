@@ -5,11 +5,11 @@ Runs INSIDE the Fox container (build-container.yml `image-selftest` job,
 per-PR) via `docker exec … python3 <this file>`, as the runtime user, with a
 stub ``OPENROUTER_API_KEY`` exported. The exported key is deliberately both
 the credential (probe tier t3 → openrouter, design §a.1) and the hijack
-vector (mem0ai 2.0.10's ``OpenAILLM.__init__`` prefers ``OPENROUTER_API_KEY``
+vector (mem0ai 2.0.18's ``OpenAILLM.__init__`` prefers ``OPENROUTER_API_KEY``
 from the environment — design §1.3).
 
 Load-bearing assertions (design §g.3 phase B):
-  1. The installed mem0ai version equals the audited pin (2.0.10) — a pin
+  1. The installed mem0ai version equals the audited pin (2.0.18) — a pin
      bump in requirements.lock cannot stay latent past this per-PR gate.
   2. The version tripwire is ARMED: with ``mem0.__version__`` monkeypatched
      to "2.1.0", ``_get_memory()`` raises ``MemoryUnavailable`` with
@@ -122,7 +122,7 @@ def main() -> None:
             "requirements.lock and _pinned_llm drifted; re-audit before "
             "bumping either"
         )
-    if _pinned_llm._AUDITED_MEM0_VERSION != "2.0.10":
+    if _pinned_llm._AUDITED_MEM0_VERSION != "2.0.18":
         _die(
             "audited pin changed to "
             f"{_pinned_llm._AUDITED_MEM0_VERSION!r} without updating this "

@@ -1,5 +1,18 @@
 # syntax=docker/dockerfile:1
-FROM python:3.11-slim
+
+# ── uv binary stage (build-time only) ─────────────────────────────────────────
+# The uv binary is COPYd into the runtime stage below and drives install-core's
+# `uv sync --frozen` / `uv pip install`. uv is MANDATORY (see the runtime stage).
+# Pinned by DIGEST, not just tag: a variable cannot be expanded in a
+# `COPY --from=<image:tag>` reference, so uv must come from a NAMED stage, and
+# the digest is the real supply-chain pin (the tag is a readable label). Bump
+# UV_VERSION and UV_DIGEST together after verifying the new manifest. Build-time
+# only — uv is never invoked on the boot path.
+ARG UV_VERSION=0.12.3
+ARG UV_DIGEST=sha256:2d890623d310b57771ce840f0da5eed5fc6d657da05ffaa45d82797b53fa3abc
+FROM ghcr.io/astral-sh/uv:${UV_VERSION}@${UV_DIGEST} AS uvbin
+
+FROM python:3.14-slim
 
 # ── build args ────────────────────────────────────────────────────────────────
 # QA fix (v0.4.7 verification, Phase 0): TARGETARCH is automatically set by
@@ -48,7 +61,7 @@ ARG FITB_DEV=0
 # a true no-op on fresh images (~15-20 MB installed with the krb5/gnutls
 # dependency train — shared in part with git).
 #
-# `upgrade -y` first: the python:3.11-slim base is a point-in-time
+# `upgrade -y` first: the python:3.14-slim base is a point-in-time
 # snapshot, and without it Debian security fixes published after that
 # snapshot never reach the image — this was most of the fixable Trivy
 # backlog (#755). Tailscale and Node track their own apt repos below, so
@@ -89,15 +102,23 @@ RUN curl -fsSL "https://pkgs.tailscale.com/stable/debian/$(lsb_release -cs).noar
     && apt-get install -y --no-install-recommends tailscale \
     && rm -rf /var/lib/apt/lists/*
 
-# ── Python packages (supervisor + Hermes apps from monorepo forks) ────────────
-# setuptools floored at >=78.1.1 to keep CVE-2025-47273 (path traversal in
-# package_index, fixed in 78.1.1) out of the image regardless of base-snapshot
-# drift (#897c). Current python:3.11-slim already ships >=79, but pinning the
-# security floor makes it deterministic and fail-loud rather than dependent on
-# whatever setuptools the base image happens to carry. Quote the specifier so
-# the shell does not read `>=` as a redirection.
-RUN pip install --no-cache-dir --upgrade pip wheel "setuptools>=78.1.1" \
-    && pip install --no-cache-dir supervisor
+# ── uv (build-time Python package manager) ────────────────────────────────────
+# The Hermes apps are installed by install-core.sh via `uv sync --frozen` on the
+# agent's own uv.lock (+ a Fox-owned `uv pip install` for webui/overlay/
+# supervisor and the mem0ai/qdrant-client memory cohort). uv is MANDATORY, not a
+# preference: the agent at v0.23.6 pins its core deps behind `[tool.uv]
+# override-dependencies` (Pillow 13.0.0 over browser-harness's 12.3.0,
+# cryptography 50.0.2 over alibabacloud's <49 cap, pynacl>=1.6 over discord.py's
+# <1.6) that pip cannot read — a pip install silently re-admits the vulnerable
+# Pillow 12.3.0 + pynacl 1.5.0. `--frozen` is used everywhere (the lock's
+# exclude-newer is relative, so any resolving op would float pins by build date).
+#
+# This supersedes the former `pip install ... "setuptools>=78.1.1"` floor
+# (CVE-2025-47273, #897c): under uv the venv is built from the frozen lock, so
+# the resolver + lock own the floor; there is no image-level setuptools to pin.
+# supervisor is no longer pip-installed here either — it rides the Fox-owned
+# `uv pip install` in install-core.sh (same venv as the apps).
+COPY --from=uvbin /uv /uvx /usr/local/bin/
 
 # ── Qdrant binary ─────────────────────────────────────────────────────────────
 RUN set -eux; \
@@ -181,19 +202,23 @@ COPY forks/hermes-webui /app/hermes-webui
 # ── Fox overlay COPY (static assets + patches + Python package) ───────────────
 # COPYd before install-core.sh so the overlay is available as FITB_OVERLAY_DIR.
 # Placed after the upstream forks COPY so overlay-only edits don't bust the
-# (slow) forks+pip layer cache.
+# (slow) forks+uv layer cache.
 COPY packages/fox-overlay /app/fox-overlay
 
-# ── pip constraints (supply-chain pin) ───────────────────────────────────────
-# Pins every transitive Python dependency to the version resolved in the last
-# verified build. Prevents silent dep drift across builds. Regenerate after
-# upstream bumps: see packages/integration/requirements.lock header.
+# ── requirements.lock (merged freeze — CI lock-gate baseline) ─────────────────
+# Fox-owned merged freeze of the real built image (agent uv.lock cohort + the
+# Fox-added webui/overlay/supervisor/memory cohort). It is NOT consumed as a pip
+# constraints file any more (the build installs from the agent's own uv.lock via
+# `uv sync --frozen`); it is COPYd so the CI "Verify lock consistency" gate can
+# diff it against the live `uv pip freeze` of the baked venv. Regenerate from the
+# built image: see packages/integration/requirements.lock header.
 COPY packages/integration/requirements.lock /app/requirements.lock
 
-# ── install-core.sh — patches, pip, supervisord.conf ─────────────────────────
+# ── install-core.sh — patches, uv install, supervisord.conf ───────────────────
 # Single source of truth for all install logic (shared with .deb postinst).
 # Runs in Docker context: repos already COPYd, binaries handled in separate
-# layers above (FITB_SKIP_BINARIES=1), venv skipped (uses system pip).
+# layers above (FITB_SKIP_BINARIES=1). The docker branch of _pip_install builds
+# the venv at /app/hermes-agent/.venv via uv.
 ARG FITB_DISABLE_WEBUI_OVERLAY=0
 ARG FITB_DISABLE_AGENT_OVERLAY=0
 COPY packages/install-core/install-core.sh /tmp/install-core.sh
@@ -205,7 +230,6 @@ RUN set -eux; \
     FITB_OVERLAY_DIR=/app/fox-overlay \
     FITB_DISABLE_WEBUI_OVERLAY=${FITB_DISABLE_WEBUI_OVERLAY} \
     FITB_DISABLE_AGENT_OVERLAY=${FITB_DISABLE_AGENT_OVERLAY} \
-    FITB_PIP_CONSTRAINTS=/app/requirements.lock \
     bash /tmp/install-core.sh; \
     rm /tmp/install-core.sh /tmp/embed-model.lock; \
     chown -R foxinthebox:foxinthebox /app/hermes-agent /app/hermes-webui /app/fox-overlay

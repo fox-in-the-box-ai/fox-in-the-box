@@ -23,7 +23,11 @@ from openai import OpenAI
 # client construction, config-first embedder, mutable LlmFactory registry,
 # qdrant no-delete-on-dims-mismatch, import-time MEM0_TELEMETRY read) were
 # audited.  Bumping the pin requires re-auditing all of them.
-_AUDITED_MEM0_VERSION = "2.0.10"
+# 2.0.10 -> 2.0.18 (v0.8.0): security bump for GHSA-5324-3w58-qpp2 (cross-tenant
+# memory leak). Same 2.0.x minor — the audited internals are unchanged; the
+# registry/adapter shape guards in ensure_registered() below fail loud if that
+# assumption is ever wrong on this version.
+_AUDITED_MEM0_VERSION = "2.0.18"
 
 
 class PinnedOpenAILLM(OpenAILLM):

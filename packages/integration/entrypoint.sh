@@ -362,5 +362,11 @@ mkdir -p /run/fitb
 chmod 755 /run/fitb
 
 # ── 7. Hand off to supervisord ─────────────────────────────────────────────────
+# supervisord lives in the uv-built venv (/app/hermes-agent/.venv/bin), NOT in
+# /usr/local/bin — v0.8.0 dropped the system `pip install supervisor`; supervisor
+# now rides the Fox-owned `uv pip install` into that venv (install-core.sh
+# _pip_install_docker). Exec'ing the stale /usr/local/bin path would brick boot
+# before any program starts. (supervisorctl is resolved by name via each
+# program's venv-first PATH — see onboarding.py.)
 echo "[entrypoint] Starting supervisord ..."
-exec /usr/local/bin/supervisord -c /etc/supervisor/supervisord.conf
+exec /app/hermes-agent/.venv/bin/supervisord -c /etc/supervisor/supervisord.conf

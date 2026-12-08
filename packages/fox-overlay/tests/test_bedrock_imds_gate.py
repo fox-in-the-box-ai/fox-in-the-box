@@ -1,9 +1,17 @@
-"""Unit tests for fox_overlay.aws_bedrock_auth IMDS gate."""
+"""Unit tests for fox_overlay.aws_bedrock_auth IMDS gate.
+
+Re-anchored for agent v0.23.6 (CI r1): upstream's ``resolve_aws_auth_env_var`` /
+``has_aws_credentials`` gained a native ``instance_metadata`` keyword, and the
+Fox gate now FORWARDS ``instance_metadata=False`` (unless
+``HERMES_BEDROCK_ALLOW_INSTANCE_ROLE`` is set) instead of probing
+``credentials.method``. These tests drive a fake ``agent.bedrock_adapter`` that
+mirrors that native semantics — no real agent needed.
+"""
+
 from __future__ import annotations
 
 import sys
-from types import ModuleType, SimpleNamespace
-from unittest.mock import MagicMock
+from types import ModuleType
 
 import pytest
 
@@ -11,19 +19,16 @@ from fox_overlay import aws_bedrock_auth as gate
 
 
 @pytest.fixture(autouse=True)
-def _reset_sentinels(monkeypatch):
-    """Each test starts without patches applied to real upstream modules."""
-    # Ensure we don't leak patches across tests if agent is importable.
+def _reset_sentinels():
+    """Defensively clear the adapter sentinel off any REAL agent.bedrock_adapter
+    (the fakes installed below are reverted by monkeypatch.setitem)."""
     yield
-    for mod_name in ("agent.bedrock_adapter", "hermes_cli.auth"):
-        mod = sys.modules.get(mod_name)
-        if mod is None:
-            continue
-        if hasattr(mod, gate._ADAPTER_SENTINEL):
-            try:
-                delattr(mod, gate._ADAPTER_SENTINEL)
-            except Exception:
-                pass
+    mod = sys.modules.get("agent.bedrock_adapter")
+    if mod is not None and hasattr(mod, gate._ADAPTER_SENTINEL):
+        try:
+            delattr(mod, gate._ADAPTER_SENTINEL)
+        except Exception:
+            pass
 
 
 def test_instance_role_allowed_default_false(monkeypatch):
@@ -32,65 +37,97 @@ def test_instance_role_allowed_default_false(monkeypatch):
     assert gate.instance_role_allowed({gate._ALLOW_ENV: "0"}) is False
 
 
-def test_instance_role_allowed_opt_in(monkeypatch):
+def test_instance_role_allowed_opt_in():
     assert gate.instance_role_allowed({gate._ALLOW_ENV: "1"}) is True
     assert gate.instance_role_allowed({gate._ALLOW_ENV: "true"}) is True
     assert gate.instance_role_allowed({gate._ALLOW_ENV: "YES"}) is True
 
 
-def _install_fake_bedrock_adapter(monkeypatch, *, resolve_return="iam-role"):
-    """Install a minimal agent.bedrock_adapter stand-in and apply the gate."""
+def _imds_only(env, instance_metadata):
+    """UNGATED upstream: an instance role resolves ONLY through the IMDS leg."""
+    return "iam-role" if instance_metadata else None
+
+
+def _env_source(env, instance_metadata):
+    """UNGATED upstream: an explicit env-var / shared-credentials source resolves
+    regardless of the IMDS leg."""
+    return "AWS_PROFILE"
+
+
+def _install_fake_bedrock_adapter(monkeypatch, *, resolver):
+    """Install a minimal agent.bedrock_adapter stand-in mirroring upstream's
+    native ``instance_metadata`` semantics, then apply the gate.
+
+    ``resolver(env, instance_metadata) -> source|None`` is the UNGATED upstream
+    behavior. ``calls`` records the ``instance_metadata`` the gate forwarded, so
+    a test can assert the IMDS leg was gated off/on.
+    """
+    calls = []
+
+    def resolve_aws_auth_env_var(env=None, *, instance_metadata=True):
+        calls.append(instance_metadata)
+        return resolver(env or {}, instance_metadata)
+
+    def has_aws_credentials(env=None, *, instance_metadata=True):
+        return (
+            resolve_aws_auth_env_var(env, instance_metadata=instance_metadata)
+            is not None
+        )
+
     adapter = ModuleType("agent.bedrock_adapter")
-    adapter.resolve_aws_auth_env_var = lambda env=None: resolve_return
-    adapter.has_aws_credentials = lambda env=None: resolve_return is not None
+    adapter.resolve_aws_auth_env_var = resolve_aws_auth_env_var
+    adapter.has_aws_credentials = has_aws_credentials
 
     agent_pkg = ModuleType("agent")
     agent_pkg.bedrock_adapter = adapter
     monkeypatch.setitem(sys.modules, "agent", agent_pkg)
     monkeypatch.setitem(sys.modules, "agent.bedrock_adapter", adapter)
 
-    # Clear sentinel on module if re-used
-    if hasattr(adapter, gate._ADAPTER_SENTINEL):
-        delattr(adapter, gate._ADAPTER_SENTINEL)
-
     gate.apply_bedrock_adapter_patches()
-    return adapter
+    return adapter, calls
 
 
 def test_imds_iam_role_gated_by_default(monkeypatch):
-    adapter = _install_fake_bedrock_adapter(monkeypatch, resolve_return="iam-role")
-    monkeypatch.setattr(gate, "_boto3_credential_method", lambda: "iam-role")
+    adapter, calls = _install_fake_bedrock_adapter(monkeypatch, resolver=_imds_only)
     monkeypatch.delenv(gate._ALLOW_ENV, raising=False)
 
     assert adapter.resolve_aws_auth_env_var({}) is None
     assert adapter.has_aws_credentials({}) is False
+    # The gate forwarded instance_metadata=False — the IMDS leg is disabled.
+    assert calls and all(im is False for im in calls)
 
 
 def test_imds_iam_role_allowed_with_opt_in(monkeypatch):
-    adapter = _install_fake_bedrock_adapter(monkeypatch, resolve_return="iam-role")
-    monkeypatch.setattr(gate, "_boto3_credential_method", lambda: "iam-role")
+    adapter, calls = _install_fake_bedrock_adapter(monkeypatch, resolver=_imds_only)
 
     assert adapter.resolve_aws_auth_env_var({gate._ALLOW_ENV: "1"}) == "iam-role"
     assert adapter.has_aws_credentials({gate._ALLOW_ENV: "1"}) is True
+    # Opt-in → the gate forwarded instance_metadata=True.
+    assert calls and all(im is True for im in calls)
 
 
-def test_shared_credentials_file_still_counts(monkeypatch):
-    adapter = _install_fake_bedrock_adapter(monkeypatch, resolve_return="iam-role")
-    monkeypatch.setattr(
-        gate, "_boto3_credential_method", lambda: "shared-credentials-file"
-    )
-    monkeypatch.delenv(gate._ALLOW_ENV, raising=False)
-
-    assert adapter.resolve_aws_auth_env_var({}) == "shared-credentials-file"
-    assert adapter.has_aws_credentials({}) is True
-
-
-def test_explicit_profile_unaffected(monkeypatch):
-    adapter = _install_fake_bedrock_adapter(monkeypatch, resolve_return="AWS_PROFILE")
+def test_explicit_env_source_unaffected_even_with_imds_gated(monkeypatch):
+    # shared-credentials-file / AWS_PROFILE etc. resolve without the IMDS leg, so
+    # they still count even though the gate forced instance_metadata=False.
+    adapter, _calls = _install_fake_bedrock_adapter(monkeypatch, resolver=_env_source)
     monkeypatch.delenv(gate._ALLOW_ENV, raising=False)
 
     assert adapter.resolve_aws_auth_env_var({"AWS_PROFILE": "prod"}) == "AWS_PROFILE"
     assert adapter.has_aws_credentials({"AWS_PROFILE": "prod"}) is True
+
+
+def test_caller_instance_metadata_false_is_honored_over_opt_in(monkeypatch):
+    # Opt-in is set, but a caller that explicitly passes instance_metadata=False
+    # keeps that narrower intent — the gate only ever REMOVES the IMDS leg.
+    adapter, calls = _install_fake_bedrock_adapter(monkeypatch, resolver=_imds_only)
+
+    assert (
+        adapter.resolve_aws_auth_env_var(
+            {gate._ALLOW_ENV: "1"}, instance_metadata=False
+        )
+        is None
+    )
+    assert calls == [False]
 
 
 def test_normalize_bedrock_provider_strips_oauth():

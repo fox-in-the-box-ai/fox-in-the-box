@@ -95,7 +95,7 @@ def _import_surfaces():
 def _check_protobuf(check) -> None:
     """§e wire probe: pinned protobuf + a real serialize/parse round-trip.
 
-    mem0ai 2.0.10 forces protobuf 7.35.1 → 6.33.6 image-wide; the Google
+    mem0ai 2.0.18 forces protobuf 7.35.1 → 6.33.6 image-wide; the Google
     provider path serializes through it. Import + version equality alone
     would miss a broken native backend, so round-trip a status_pb2.Status
     through the upb implementation.

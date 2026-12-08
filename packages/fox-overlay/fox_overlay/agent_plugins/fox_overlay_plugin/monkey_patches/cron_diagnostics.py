@@ -1,9 +1,9 @@
 """Fox cron failure-diagnostics overlay for hermes-agent.
 
-Re-implemented for hermes-agent v2026.9.21 (#849). The upstream v2026.9.7
-cron refactor broke the text-anchor substitutions this module used to rely
-on. Rather than retire the enriched diagnostics, the behavior is
-re-expressed with the FUNCTION-WRAP idiom (see
+Re-implemented for hermes-agent v2026.9.21 (#849), re-anchored for v0.23.6.
+The upstream v2026.9.7 cron refactor broke the text-anchor substitutions
+this module used to rely on. Rather than retire the enriched diagnostics,
+the behavior is re-expressed with the FUNCTION-WRAP idiom (see
 ``fox_overlay/aws_bedrock_auth.py``): capture the original, call it FIRST,
 add Fox behavior after, then set a module sentinel LAST. Wraps depend only
 on a function's signature and return shape, so they survive the internal
@@ -32,10 +32,11 @@ Three behaviors, all ADDITIVE:
    re-emitting either would double-print and reintroduce an un-redacted
    leak.
 
-3. Surface failure fields — WRAP ``tools.cronjob_job_args._format_job``
-   (relocated upstream from ``cronjob_tools.py``, re-imported there). Adds
-   ``failure_history`` + ``consecutive_failures`` only when failures exist.
-   Upstream already emits a redacted ``last_error``; Fox does not touch it.
+3. Surface failure fields — WRAP ``cron.job_args._format_job`` (relocated
+   upstream at v0.23.6 from ``tools/cronjob_job_args`` to ``cron/job_args``,
+   still re-imported by ``tools/cronjob_tools``). Adds ``failure_history`` +
+   ``consecutive_failures`` only when failures exist. Upstream already emits
+   a redacted ``last_error``; Fox does not touch it.
 
 ``fox_failure_history`` piggybacks on the job dict: it inherits the job's
 persistence, cleanup and locking for free, is ``fox_``-namespaced (so the
@@ -49,9 +50,9 @@ import logging
 import sys
 
 from agent.redact import redact_sensitive_text
+from cron import job_args as _u_cron_job_args
 from cron import jobs as _u_jobs
 from cron import scheduler as _u_scheduler
-from tools import cronjob_job_args as _u_cronjob_job_args
 
 from ._helpers import substitute_function
 
@@ -167,11 +168,11 @@ def _apply_run_job_splice() -> None:
 
 
 def _apply_format_job_wrap() -> None:
-    """WRAP ``tools.cronjob_job_args._format_job`` to surface failure fields."""
-    if getattr(_u_cronjob_job_args, _FORMAT_JOB_SENTINEL, False):
+    """WRAP ``cron.job_args._format_job`` to surface failure fields."""
+    if getattr(_u_cron_job_args, _FORMAT_JOB_SENTINEL, False):
         return
 
-    _orig = _u_cronjob_job_args._format_job
+    _orig = _u_cron_job_args._format_job
 
     def _format_job(job):
         result = _orig(job)
@@ -188,22 +189,22 @@ def _apply_format_job_wrap() -> None:
     _format_job.__name__ = _orig.__name__
     _format_job.__doc__ = _orig.__doc__
     setattr(_format_job, _FORMAT_JOB_SENTINEL, True)
-    _u_cronjob_job_args._format_job = _format_job
-    # cronjob_tools re-imports _format_job by value at its own module load
-    # (``from tools.cronjob_job_args import _format_job``); every cron tool
-    # and CLI call resolves THAT module-global binding, not this definition.
-    # If cronjob_tools was already imported before this wrap ran, rebinding
-    # only the definition module would leave the tool-API surface silently
-    # inert — the exact failure class this overlay refresh exists to prevent.
-    # Rebind the already-imported copy to the SAME wrapper (shared sentinel)
-    # so the wrap is effective regardless of import order.
+    _u_cron_job_args._format_job = _format_job
+    # tools.cronjob_tools re-imports _format_job by value at its own module load
+    # (``from cron.job_args import _format_job``; the function relocated from
+    # tools/cronjob_job_args to cron/job_args at v0.23.6, but tools.cronjob_tools
+    # is still the module that re-exports it to the cron tool/CLI surface); every
+    # cron tool and CLI call resolves THAT module-global binding, not this
+    # definition. If tools.cronjob_tools was already imported before this wrap
+    # ran, rebinding only the definition module would leave the tool-API surface
+    # silently inert — the exact failure class this overlay refresh exists to
+    # prevent. Rebind the already-imported copy to the SAME wrapper (shared
+    # sentinel) so the wrap is effective regardless of import order.
     _ct = sys.modules.get("tools.cronjob_tools")
     if _ct is not None and hasattr(_ct, "_format_job"):
         _ct._format_job = _format_job
-    setattr(_u_cronjob_job_args, _FORMAT_JOB_SENTINEL, True)
-    _log.info(
-        "[fox-overlay] tools.cronjob_job_args._format_job failure-fields wrap enabled"
-    )
+    setattr(_u_cron_job_args, _FORMAT_JOB_SENTINEL, True)
+    _log.info("[fox-overlay] cron.job_args._format_job failure-fields wrap enabled")
 
 
 def apply() -> None:

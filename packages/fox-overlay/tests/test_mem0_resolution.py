@@ -16,7 +16,7 @@ submodules recursively, and the ``sys.path.insert`` below makes
 ``hermes_cli.providers`` importable with only pyyaml present — so this module
 no longer skips there.  The QdrantConfig acceptance tests
 (``importorskip("mem0.configs.vector_stores.qdrant")``) additionally require
-``mem0ai``, which the CI job installs (``mem0ai==2.0.10``); leave that install
+``mem0ai``, which the CI job installs (``mem0ai==2.0.18``); leave that install
 in place — drop it and the #780 acceptance gate silently reverts to skipped.
 The ``_WELL_KNOWN``/``_POOL_ID_MAP`` sync assertions still run in-image
 (image-selftest phase A), not here.
@@ -445,7 +445,7 @@ class _FakeOpenAIClient:
 
 
 class _EnvFirstOpenAILLM:
-    """Behavioral fake of mem0ai 2.0.10's env-first OpenAILLM hijack."""
+    """Behavioral fake of mem0ai 2.0.18's env-first OpenAILLM hijack."""
 
     parent_calls: list = []
 
@@ -468,7 +468,7 @@ class _EnvFirstOpenAILLM:
 def pinned_llm(monkeypatch):
     """Import _pinned_llm against stubbed mem0/openai modules."""
     mem0 = types.ModuleType("mem0")
-    mem0.__version__ = "2.0.10"
+    mem0.__version__ = "2.0.18"
     llms = types.ModuleType("mem0.llms")
     llms_openai = types.ModuleType("mem0.llms.openai")
     _EnvFirstOpenAILLM.parent_calls = []
@@ -480,7 +480,7 @@ def pinned_llm(monkeypatch):
         pass
 
     class LlmFactory:
-        # Real mem0ai 2.0.10 stores (dotted_path_string, config_class)
+        # Real mem0ai 2.0.18 stores (dotted_path_string, config_class)
         # 2-tuples; Factory.create resolves element 0 via load_class()'s
         # rsplit. Verified against the published wheel — image-selftest
         # phase B caught two wrong stub models in a row (bare string, then
@@ -593,7 +593,7 @@ class TestPinnedLLMTruthTable:
     def test_registration_is_idempotent(self, pinned_llm):
         pinned_llm.module.ensure_registered()
         registered = pinned_llm.factory.provider_to_class["openai"]
-        # Real 2.0.10 shape: (dotted_path_string, config_class); only the
+        # Real 2.0.18 shape: (dotted_path_string, config_class); only the
         # path element is replaced, the stock config class is preserved.
         assert isinstance(registered, tuple) and len(registered) == 2
         assert isinstance(registered[0], str)
