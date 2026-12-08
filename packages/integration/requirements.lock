@@ -2,6 +2,12 @@
 # Generated from ghcr.io/fox-in-the-box-ai/cloud:v0.7.51 on 2026-06-20,
 # refreshed for hermes-agent v2026.8.31 / 0.21.0 (2026-09-02, #792).
 # refreshed for hermes-agent v2026.9.21 / 0.21.4 (2026-09-22, #855 / #849).
+# refreshed 2026-12-08: Python-dep CVE remediation for the v0.7.73 release gate
+# (advisories published ~2026-10-22; first container release scan since v0.7.72):
+# PyJWT 2.13.0->2.14.0, pillow 12.3.0->13.0.0, oauthlib 3.3.1->4.0.1,
+# urllib3 2.7.0->2.8.0, pyasn1 0.6.4->0.6.5, certifi 2026.5.20->2026.10.18.
+# Resolution verified against the image (no transitive-tree change) + import /
+# basic-op smoke on the pillow 13 and oauthlib 4 major bumps.
 # hermes-agent hard-pins cryptography==50.0.0 in pyproject.toml — this
 # CLOSES the long-tracked GHSA-537c-gmf6-5ccf accepted risk (fix was
 # 48.0.1; 46.0.7 was below it while upstream pinned there).
@@ -48,7 +54,7 @@ anyio==4.14.2
 backoff==2.2.1
 boto3==1.42.89
 botocore==1.42.97
-certifi==2026.5.20
+certifi==2026.10.18
 cffi==2.0.0
 charset-normalizer==3.4.7
 click==8.4.1
@@ -86,11 +92,11 @@ mdurl==0.1.2
 mem0ai==2.0.10
 nemo-relay==0.8.4
 numpy==2.4.6
-oauthlib==3.3.1
+oauthlib==4.0.1
 openai==2.24.0
 packaging==26.0
 pathspec==1.1.1
-pillow==12.3.0
+pillow==13.0.0
 pillow_heif==1.7.0
 portalocker==3.2.0
 posthog==7.38.4
@@ -99,13 +105,13 @@ proto-plus==1.28.0
 protobuf==6.33.6
 psutil==7.2.2
 ptyprocess==0.7.0
-pyasn1==0.6.4
+pyasn1==0.6.5
 pyasn1_modules==0.4.2
 pycparser==3.0
 pydantic==2.13.4
 pydantic_core==2.46.4
 Pygments==2.20.0
-PyJWT==2.13.0
+PyJWT==2.14.0
 pyparsing==3.3.2
 python-dateutil==2.9.0.post0
 python-dotenv==1.2.2
@@ -132,7 +138,7 @@ tqdm==4.68.3
 typing-inspection==0.4.2
 typing_extensions==4.15.0
 uritemplate==4.2.0
-urllib3==2.7.0
+urllib3==2.8.0
 uvicorn==0.49.0
 watchfiles==1.2.0
 wcwidth==0.8.1
