@@ -24,6 +24,7 @@ notes = "WebUI-only re-anchor v0.52.113 -> v0.52.763 (Track A PR-1 of #987); age
 [history]
 prior_pins = [
   # newest first
+  "webui=v0.52.763, agent=v2026.9.21 -- Track A webui re-anchor, shipped v0.7.73 (#1007, 2026-12-08)",
   "webui=v0.52.113, agent=v2026.9.21 -- #849 cron-diagnostics overlay refresh (2026-09-22)",
   "webui=v0.52.113, agent=v2026.8.31 -- agent-only bump #791 (2026-09-02)",
   "webui=v0.52.113, agent=v2026.8.18 -- upstream bump #764 (2026-08-19)",
