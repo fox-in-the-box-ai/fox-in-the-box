@@ -333,3 +333,28 @@ def test_write_env_key_self_heals_0644_to_0600(fresh_dispatch_and_module, tmp_pa
     assert stat.S_IMODE(m._ENV_PATH.stat().st_mode) == 0o600
     # existing key preserved
     assert "FOX_HOSTNAME=fox-clever" in m._ENV_PATH.read_text()
+
+
+# ── onboarding-redirect carve-out for contract endpoints ─────────────────────
+
+
+def test_contract_endpoints_exempt_from_onboarding_redirect(fresh_dispatch_and_module):
+    """All INSTANCE_CONTRACT surfaces are exempt from the /setup redirect.
+
+    Fleet conformance + the release contract-assert gate probe these before
+    onboarding completes; a missing exemption 302s them to /setup. /skillset
+    (contract surface 5) regressed exactly this way — lock it alongside the
+    other contract endpoints.
+    """
+    _d, m = fresh_dispatch_and_module
+    for path in ("/health", "/readyz", "/version", "/capabilities", "/skillset"):
+        assert m.is_setup_path(path), f"{path} must be exempt from onboarding redirect"
+
+
+def test_skillset_not_redirected_preonboarding(fresh_dispatch_and_module):
+    """Pre-onboarding, /skillset serves (no redirect); a normal path still redirects."""
+    _d, m = fresh_dispatch_and_module
+    # onboarding_complete() is False here (stubbed settings {} + no onboarding.json)
+    assert m.should_redirect_to_setup("/skillset") is False
+    # contrast: a non-exempt app path is still redirected pre-onboarding
+    assert m.should_redirect_to_setup("/some-chat-path") is True
