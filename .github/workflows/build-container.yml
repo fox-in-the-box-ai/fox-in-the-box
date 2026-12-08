@@ -601,23 +601,27 @@ jobs:
           fi
           echo "✅ /v1/embeddings returned HTTP 200 with a 768-dim vector on ${{ matrix.platform.short }}"
 
-      - name: Verify pip lock consistency
+      - name: Verify lock consistency
         run: |
           set -euo pipefail
           # HARD GATE (#795): compare the committed lock (baked into the image
-          # at build time) against the live pip freeze. Runs on BOTH arches
-          # (no amd64 gate) — it was amd64-only and `::warning`-only, so the
-          # #791 bump shipped a 2-pin-stale lock undetected (CI green did not
-          # enforce lock==freeze) and arch-specific pin drift on arm64 was
+          # at build time) against the live freeze of the baked venv. Runs on
+          # BOTH arches (no amd64 gate) — it was amd64-only and `::warning`-only,
+          # so the #791 bump shipped a 2-pin-stale lock undetected (CI green did
+          # not enforce lock==freeze) and arch-specific pin drift on arm64 was
           # never verified. docker cp avoids a network fetch on fork PRs.
+          #
+          # v0.8.0: the venv is uv-built at /app/hermes-agent/.venv, so freeze it
+          # with `uv pip freeze --python <venv>` (uv is present in the image as a
+          # build tool; the venv itself carries no pip to `python -m pip freeze`).
           docker cp test-fox:/app/requirements.lock /tmp/lock-from-image.txt
           grep -v '^#' /tmp/lock-from-image.txt | grep -v '^$' | sort > /tmp/lock.txt
-          docker exec test-fox pip freeze --exclude-editable 2>/dev/null | sort > /tmp/freeze.txt
+          docker exec test-fox uv pip freeze --python /app/hermes-agent/.venv --exclude-editable 2>/dev/null | sort > /tmp/freeze.txt
           if ! diff -u /tmp/lock.txt /tmp/freeze.txt; then
-            echo "::error::pip freeze differs from requirements.lock on ${{ matrix.platform.short }} — the committed lock is stale. Regenerate with: docker run --rm --entrypoint pip <image> freeze --exclude-editable | sort > packages/integration/requirements.lock"
+            echo "::error::uv pip freeze differs from requirements.lock on ${{ matrix.platform.short }} — the committed lock is stale. Regenerate with: docker run --rm --entrypoint sh <image> -c 'uv pip freeze --python /app/hermes-agent/.venv --exclude-editable' | sort > packages/integration/requirements.lock"
             exit 1
           fi
-          echo "pip freeze matches requirements.lock on ${{ matrix.platform.short }}"
+          echo "uv pip freeze matches requirements.lock on ${{ matrix.platform.short }}"
 
       - name: Container logs (always — debug)
         if: always()

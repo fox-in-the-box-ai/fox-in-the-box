@@ -315,33 +315,100 @@ _install_soul() {
     _log "Installed Fox SOUL.md → $dest"
 }
 
-# ── 9. pip install ────────────────────────────────────────────────────────────
+# ── 9. Python install ─────────────────────────────────────────────────────────
+# Two deliberately divergent contexts (P6 convergence tracked under #989):
+#   • docker      → uv builds the venv at /app/hermes-agent/.venv from the
+#                   agent's OWN uv.lock. uv is MANDATORY, not a preference: the
+#                   agent at v0.23.6 pins core deps behind [tool.uv]
+#                   override-dependencies (Pillow 13.0.0, cryptography 50.0.2,
+#                   pynacl>=1.6) that pip cannot read — a pip install silently
+#                   re-admits vulnerable Pillow 12.3.0 + pynacl 1.5.0.
+#   • bare-metal  → stays on pip (a .deb has no clean rollback; migrating it to
+#                   uv is a follow-up GATED behind the container ship). This path
+#                   still targets python3.11 and therefore does NOT yet resolve
+#                   the v0.23.6 dep set (gated >=3.14) — knowingly deferred.
+# Because the two paths now diverge (uv venv vs pip venv), a future edit touching
+# one branch MUST consciously touch the other.
 _pip_install() {
+    if [ "$FITB_CONTEXT" = "docker" ]; then
+        _pip_install_docker
+    else
+        _pip_install_bare_metal
+    fi
+}
+
+# Docker: uv-built venv at /app/hermes-agent/.venv.
+_pip_install_docker() {
+    local app="$FITB_APP_DIR"
+    local venv="$app/hermes-agent/.venv"
+    local agent_py="$venv/bin/python"
+
+    command -v uv >/dev/null 2>&1 || _die "uv not found in docker context — it is required to honour the agent's [tool.uv] override-dependencies (pip cannot read them and would re-admit vulnerable Pillow/pynacl). Bake uv into the image before install-core runs."
+
+    # 1) Agent closure from ITS OWN lock. --frozen ALWAYS (the lock's
+    # exclude-newer is relative; any resolving op would float pins by build
+    # date). The base image's python3.14 is used explicitly so uv never downloads
+    # a managed interpreter. uv auto-applies the lock's override-dependencies; a
+    # later `uv pip check` reports the Pillow 13 / cryptography 50 override
+    # mismatch vs browser-harness/alibabacloud — that is EXPECTED, not a failure.
+    _log "Installing hermes-agent[anthropic,bedrock,google] via uv sync --frozen..."
+    uv sync --frozen --no-dev \
+        --python /usr/local/bin/python3 \
+        --project "$app/hermes-agent" \
+        --extra anthropic --extra bedrock --extra google
+
+    # 2) Fox-owned additions into the SAME venv (installed with uv pip install so
+    # there is no resolver drift away from the agent lock's pins).
+    _log "Installing hermes-webui into the agent venv..."
+    if [ -f "$app/hermes-webui/requirements.txt" ]; then
+        uv pip install --python "$agent_py" -r "$app/hermes-webui/requirements.txt"
+    elif [ -f "$app/hermes-webui/setup.py" ] || \
+         grep -q '^\[build-system\]' "$app/hermes-webui/pyproject.toml" 2>/dev/null; then
+        uv pip install --python "$agent_py" -e "$app/hermes-webui"
+    else
+        _die "hermes-webui has no requirements.txt, setup.py, or installable pyproject.toml"
+    fi
+
+    _log "Installing fox-overlay into the agent venv..."
+    uv pip install --python "$agent_py" -e "$FITB_OVERLAY_DIR"
+
+    _log "Installing supervisor into the agent venv..."
+    uv pip install --python "$agent_py" supervisor
+
+    # 3) Memory cohort — re-owned as first-class Fox pins because upstream DELETED
+    # the agent [mem0] extra (a0d425d60f). mem0ai/qdrant-client carry only
+    # lower-bound constraints that the agent cohort already in the venv satisfies,
+    # so this stays wheels-only. The qdrant-client PIP pin (1.19.0) is deliberately
+    # independent of the standalone Qdrant SERVER binary (QDRANT_VERSION).
+    _log "Installing memory cohort (mem0ai + qdrant-client) into the agent venv..."
+    uv pip install --python "$agent_py" mem0ai==2.0.10 qdrant-client==1.19.0
+}
+
+# Bare-metal / .deb: pip-built venv (P6 follow-up — kept unchanged except the
+# deleted [mem0] extra and the matching explicit memory-cohort install).
+_pip_install_bare_metal() {
     local pip_cmd
     local constraints_flag=()
 
-    if [ "$FITB_CONTEXT" = "bare-metal" ]; then
-        # Create an isolated venv so Fox doesn't pollute system Python
-        local venv="$FITB_APP_DIR/venv"
-        if [ ! -f "$venv/bin/pip" ]; then
-            local py_bin
-            py_bin="$(command -v python3.11 || command -v python3)"
-            _log "Creating Python venv at $venv (using $py_bin)..."
-            "$py_bin" -m venv "$venv"
-        fi
-        pip_cmd="$venv/bin/pip"
-    else
-        # Docker: use system pip (already in the base image, no venv overhead)
-        pip_cmd="pip"
+    # Create an isolated venv so Fox doesn't pollute system Python
+    local venv="$FITB_APP_DIR/venv"
+    if [ ! -f "$venv/bin/pip" ]; then
+        local py_bin
+        py_bin="$(command -v python3.11 || command -v python3)"
+        _log "Creating Python venv at $venv (using $py_bin)..."
+        "$py_bin" -m venv "$venv"
     fi
+    pip_cmd="$venv/bin/pip"
 
     if [ -n "${FITB_PIP_CONSTRAINTS:-}" ] && [ -f "$FITB_PIP_CONSTRAINTS" ]; then
         constraints_flag=(-c "$FITB_PIP_CONSTRAINTS")
         _log "Using pip constraints: $FITB_PIP_CONSTRAINTS"
     fi
 
-    _log "Installing hermes-agent[anthropic,bedrock,google,mem0]..."
-    "$pip_cmd" install -e "$FITB_APP_DIR/hermes-agent[anthropic,bedrock,google,mem0]" \
+    # The agent [mem0] extra is deleted upstream at v0.23.6; mem0ai/qdrant-client
+    # are installed explicitly below (mirroring the docker memory cohort).
+    _log "Installing hermes-agent[anthropic,bedrock,google]..."
+    "$pip_cmd" install -e "$FITB_APP_DIR/hermes-agent[anthropic,bedrock,google]" \
         "${constraints_flag[@]}" --quiet --no-cache-dir
 
     _log "Installing hermes-webui..."
@@ -359,11 +426,12 @@ _pip_install() {
     _log "Installing fox-overlay..."
     "$pip_cmd" install -e "$FITB_OVERLAY_DIR" "${constraints_flag[@]}" --quiet --no-cache-dir
 
-    # supervisor: needed in bare-metal (Docker installs it separately)
-    if [ "$FITB_CONTEXT" = "bare-metal" ]; then
-        _log "Installing supervisor..."
-        "$pip_cmd" install supervisor "${constraints_flag[@]}" --quiet --no-cache-dir
-    fi
+    _log "Installing memory cohort (mem0ai + qdrant-client)..."
+    "$pip_cmd" install mem0ai==2.0.10 qdrant-client==1.19.0 \
+        "${constraints_flag[@]}" --quiet --no-cache-dir
+
+    _log "Installing supervisor..."
+    "$pip_cmd" install supervisor "${constraints_flag[@]}" --quiet --no-cache-dir
 }
 
 # ── 10. supervisord.conf (generated — paths substituted) ──────────────────────
@@ -372,14 +440,24 @@ _write_supervisord_conf() {
     local data="$FITB_DATA_DIR"
 
     local conf_path
+    local venv_bin
     if [ "$FITB_CONTEXT" = "docker" ]; then
         conf_path="/etc/supervisor/supervisord.conf"
         local sock_path="/run/fitb/supervisor.sock"
         local pid_path="/run/fitb/supervisord.pid"
+        # BOOT-BRICK GUARD: under uv the venv is /app/hermes-agent/.venv, NOT the
+        # old ${app}/venv. If any program's PATH still pointed at ${app}/venv/bin,
+        # `python`/`hermes` would resolve to the base interpreter with ZERO Fox
+        # deps → ModuleNotFoundError on first import, invisible until the /health
+        # timeout. The gateway, webui and mem0-migrate programs all interpolate
+        # this ONE variable so the three can never drift apart again.
+        venv_bin="$app/hermes-agent/.venv/bin"
     else
         conf_path="/etc/foxinthebox/supervisord.conf"
         local sock_path="/run/foxinthebox/supervisor.sock"
         local pid_path="/run/foxinthebox/supervisord.pid"
+        # Bare-metal keeps the pip venv at ${app}/venv (P6 — see _pip_install).
+        venv_bin="$app/venv/bin"
     fi
 
     mkdir -p "$(dirname "$conf_path")"
@@ -510,7 +588,7 @@ stdout_logfile_maxbytes=10MB
 stdout_logfile_backups=3
 stderr_logfile_maxbytes=10MB
 stderr_logfile_backups=3
-environment=HOME="${app}",PYTHONPATH="${data}/apps/hermes-agent",PATH="${app}/venv/bin:/usr/local/bin:/usr/bin:/bin",HERMES_HOME="${data}/data/hermes",HERMES_ENV_PATH="${data}/config/hermes.env",MEM0_TELEMETRY="False"
+environment=HOME="${app}",PYTHONPATH="${data}/apps/hermes-agent",PATH="${venv_bin}:/usr/local/bin:/usr/bin:/bin",HERMES_HOME="${data}/data/hermes",HERMES_ENV_PATH="${data}/config/hermes.env",MEM0_TELEMETRY="False"
 priority=22
 
 ; ── embed-server (local embeddings for mem0 memory) ───────────────────────────
@@ -543,7 +621,7 @@ stdout_logfile_maxbytes=10MB
 stdout_logfile_backups=3
 stderr_logfile_maxbytes=10MB
 stderr_logfile_backups=3
-environment=HOME="${app}",PYTHONPATH="${data}/apps/hermes-agent",PATH="${app}/venv/bin:/usr/local/bin:/usr/bin:/bin",HERMES_HOME="${data}/data/hermes",HERMES_ENV_PATH="${data}/config/hermes.env",SUPERVISORD_CONF="${conf_path}",MEM0_TELEMETRY="False"
+environment=HOME="${app}",PYTHONPATH="${data}/apps/hermes-agent",PATH="${venv_bin}:/usr/local/bin:/usr/bin:/bin",HERMES_HOME="${data}/data/hermes",HERMES_ENV_PATH="${data}/config/hermes.env",SUPERVISORD_CONF="${conf_path}",MEM0_TELEMETRY="False"
 priority=30
 
 ; ── hermes webui ──────────────────────────────────────────────────────────────
@@ -558,7 +636,7 @@ stdout_logfile_maxbytes=10MB
 stdout_logfile_backups=3
 stderr_logfile_maxbytes=10MB
 stderr_logfile_backups=3
-environment=HOME="${app}",PYTHONPATH="${data}/apps/hermes-webui",HERMES_WEBUI_HOST="0.0.0.0",HERMES_WEBUI_AGENT_DIR="${data}/apps/hermes-agent",HERMES_WEBUI_STATE_DIR="${data}/state/webui",HERMES_HOME="${data}/data/hermes",ONBOARDING_PATH="${data}/config/onboarding.json",PATH="${app}/venv/bin:/usr/local/bin:/usr/bin:/bin",HERMES_ENV_PATH="${data}/config/hermes.env",SUPERVISORD_CONF="${conf_path}",HERMES_WEBUI_EXTENSION_DIR="${app}/fox-overlay/webui_static",HERMES_WEBUI_EXTENSION_SCRIPT_URLS="/extensions/onboarding-preview.js,/extensions/fox-overlay.js,/extensions/hostname-prompt.js,/extensions/fallback-polish.js,/extensions/stream-error-retry.js,/extensions/chat-model-preselect.js,/extensions/approval-explain.js",HERMES_WEBUI_EXTENSION_STYLESHEET_URLS="/extensions/fox-in-the-box.css",MEM0_TELEMETRY="False"
+environment=HOME="${app}",PYTHONPATH="${data}/apps/hermes-webui",HERMES_WEBUI_HOST="0.0.0.0",HERMES_WEBUI_AGENT_DIR="${data}/apps/hermes-agent",HERMES_WEBUI_STATE_DIR="${data}/state/webui",HERMES_HOME="${data}/data/hermes",ONBOARDING_PATH="${data}/config/onboarding.json",PATH="${venv_bin}:/usr/local/bin:/usr/bin:/bin",HERMES_ENV_PATH="${data}/config/hermes.env",SUPERVISORD_CONF="${conf_path}",HERMES_WEBUI_EXTENSION_DIR="${app}/fox-overlay/webui_static",HERMES_WEBUI_EXTENSION_SCRIPT_URLS="/extensions/onboarding-preview.js,/extensions/fox-overlay.js,/extensions/hostname-prompt.js,/extensions/fallback-polish.js,/extensions/stream-error-retry.js,/extensions/chat-model-preselect.js,/extensions/approval-explain.js",HERMES_WEBUI_EXTENSION_STYLESHEET_URLS="/extensions/fox-in-the-box.css",MEM0_TELEMETRY="False"
 priority=40
 
 ; ── llama-server (local AI fallback — autostart=false) ───────────────────────
