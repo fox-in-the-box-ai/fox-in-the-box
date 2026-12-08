@@ -2,6 +2,11 @@
 # Generated from ghcr.io/fox-in-the-box-ai/cloud:v0.7.51 on 2026-06-20,
 # refreshed for hermes-agent v2026.8.31 / 0.21.0 (2026-09-02, #792).
 # refreshed for hermes-agent v2026.9.21 / 0.21.4 (2026-09-22, #855 / #849).
+# refreshed 2026-12-08 (v0.7.73 interim CVE unblock): oauthlib 3.3.1->4.0.1,
+# urllib3 2.7.0->2.8.0 (both Fox-layer bumpable; verified from-scratch resolve of
+# hermes-agent[anthropic,bedrock,google,mem0] clean). The other 4 gate-flagged deps
+# (certifi/PyJWT/Pillow/pyasn1) are hard-pinned by hermes-agent and cannot be bumped
+# without the py3.14+uv agent migration (#989) -> accepted-until-upstream in .trivyignore.
 # hermes-agent hard-pins cryptography==50.0.0 in pyproject.toml — this
 # CLOSES the long-tracked GHSA-537c-gmf6-5ccf accepted risk (fix was
 # 48.0.1; 46.0.7 was below it while upstream pinned there).
@@ -86,7 +91,7 @@ mdurl==0.1.2
 mem0ai==2.0.10
 nemo-relay==0.8.4
 numpy==2.4.6
-oauthlib==3.3.1
+oauthlib==4.0.1
 openai==2.24.0
 packaging==26.0
 pathspec==1.1.1
@@ -132,7 +137,7 @@ tqdm==4.68.3
 typing-inspection==0.4.2
 typing_extensions==4.15.0
 uritemplate==4.2.0
-urllib3==2.7.0
+urllib3==2.8.0
 uvicorn==0.49.0
 watchfiles==1.2.0
 wcwidth==0.8.1

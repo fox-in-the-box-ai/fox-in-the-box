@@ -87,3 +87,76 @@ CVE-2026-140249
 CVE-2026-140250
 CVE-2026-140251
 CVE-2026-140252
+
+# ── hermes-agent hard-pinned Python deps — accept-until the agent platform
+# ── migration (#989: Python 3.14 + uv/uv.lock reaches the agent semver line).
+# These four are fixable (patched versions exist) but NOT at a control point in
+# this repo: hermes-agent 0.21.4 hard-pins each at the vulnerable version in its
+# pyproject.toml (certifi==2026.5.20, PyJWT[crypto]==2.13.0, Pillow==12.3.0,
+# pyasn1==0.6.4). The fixes live only in the agent SEMVER line (v0.23.x pins
+# certifi 2026.10.19 / PyJWT 2.15.1 / Pillow 13.0.0 / pyasn1 0.6.5), which is
+# gated `; python_version >= '3.14'` and resolvable only under uv — i.e. the
+# #989 migration. Editing the agent pins = forking upstream = FORBIDDEN (§19.4).
+# Reachability is LOW-MEDIUM on Fox's single-tenant, local-first model (details
+# per dep below). Drop each block the moment #989 lands the agent semver line.
+# Tracking: #989 (fix) + #925 (ignore backlog).
+
+# certifi 2026.5.20 (fix 2026.10.18 / agent semver 2026.10.19) — stale CA-trust
+# bundle. The agent uses the OS trust store for verification; certifi only backs
+# outbound TLS via httpx/requests/openai, so impact needs a mis-issued cert from
+# a since-distrusted root + a MITM position on outbound provider traffic. LOW-MED.
+CVE-2026-144304
+
+# PyJWT 2.13.0 (fix 2.14.0 / agent semver 2.15.1) — HS256/384/512 verify accepts
+# an empty HMAC key (token forgery). Gated to the Skills-Hub GitHub-App bot-identity
+# path, off Fox's default single-user path. LOW.
+CVE-2026-102266
+CVE-2026-102267
+CVE-2026-102268
+CVE-2026-102271
+CVE-2026-102272
+CVE-2026-102273
+GHSA-pxh4-856f-4h89
+
+# Pillow 12.3.0 (fix 13.0.0) — bundled libopenjp2 heap-overflow reachable from
+# Image.open().load() + the wider 12.x decode-path cluster. HIGHEST reachability
+# of the four: the agent autonomously fetches remote images (browser/web-fetch/
+# forwarded attachments), so a crafted image can reach the vision decoder without
+# the user hand-feeding it. MEDIUM — single-tenant blast radius (one own instance).
+# Prioritise #989 for this one.
+CVE-2026-96637
+CVE-2026-96639
+CVE-2026-96640
+CVE-2026-96642
+CVE-2026-96643
+CVE-2026-96644
+CVE-2026-96778
+CVE-2026-112390
+CVE-2026-112392
+CVE-2026-112393
+CVE-2026-112397
+CVE-2026-112398
+CVE-2026-112399
+CVE-2026-112400
+CVE-2026-112402
+CVE-2026-112403
+CVE-2026-112404
+CVE-2026-112405
+CVE-2026-112406
+CVE-2026-112892
+CVE-2026-112893
+CVE-2026-112894
+CVE-2026-112895
+CVE-2026-112896
+CVE-2026-112897
+CVE-2026-112900
+CVE-2026-112902
+CVE-2026-128067
+GHSA-78g4-xqwv-q3g8
+
+# pyasn1 0.6.4 (fix 0.6.5) — pulled only via google-auth / the [google] skill
+# extra; reachable only if the user enables Google Workspace. LOW.
+CVE-2026-119194
+CVE-2026-119195
+CVE-2026-119196
+CVE-2026-119197

@@ -26,6 +26,11 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - The PR end-to-end (Playwright) suite now runs against the candidate image built from the pull request (`:sha-<sha>`) rather than the previously released image, so a UI regression introduced by a PR is caught on that PR instead of after release. (#992, #1005)
 - The release pipeline now asserts, before publishing, that the artifact it is about to release was produced from the tagged commit (producer contract-assert gate). (#1006)
 
+### Security
+
+- Bumped two container Python dependencies to clear newly disclosed advisories: `oauthlib` 3.3.1 → 4.0.1 and `urllib3` 2.7.0 → 2.8.0.
+- Four further advisories (in `certifi`, `PyJWT`, `Pillow`, and `pyasn1`) are carried as accepted-until-upstream in the image vulnerability gate: these packages are pinned by the bundled assistant runtime at versions whose fixes are only available in the runtime's next major line, so they cannot be upgraded independently yet. Their exploitability on this single-user, local-first product is low to medium, and the planned runtime upgrade will clear them at the source. (#989)
+
 ## [0.7.72] — 2026-09-24
 
 ### Security
