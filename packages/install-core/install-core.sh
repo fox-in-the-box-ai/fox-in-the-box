@@ -20,8 +20,14 @@
 #   LLAMACPP_VERSION     Default: b9026
 #   FITB_OVERLAY_DIR     Path to fox-overlay package. Default: $FITB_APP_DIR/fox-overlay
 #                        Docker passes /tmp/fox-overlay (COPYd before install-core runs).
-#   FITB_PIP_CONSTRAINTS Path to pip constraints file (-c). Default: unset (no constraints).
-#                        Docker sets this to /app/requirements.lock.
+#   FITB_PIP_CONSTRAINTS Path to a pip/uv constraints file. Default: unset (no constraints).
+#                        Docker sets this to /app/requirements.lock: the committed lock
+#                        is consumed as an additional --constraint on the non-frozen Fox
+#                        layer (webui/overlay/supervisor + mem0ai/qdrant-client) so
+#                        transitive deps (e.g. mem0's posthog) pin to the locked value
+#                        for reproducible rebuilds. The agent cohort stays frozen via its
+#                        own uv.lock (uv sync --frozen) and does not read this. Bare-metal
+#                        leaves it unset, so the constraint is a no-op there.
 
 set -euo pipefail
 
@@ -366,15 +372,30 @@ _pip_install_docker() {
     local agent_constraint="/tmp/fitb-agent-venv.constraint"
     uv pip freeze --python "$agent_py" --exclude-editable > "$agent_constraint"
 
+    # Also pin the non-frozen Fox layer against the committed lock
+    # (FITB_PIP_CONSTRAINTS → /app/requirements.lock in docker). The agent freeze
+    # above does NOT include mem0's transitive deps (e.g. posthog), so without this
+    # they float to latest-compatible at build time and drift the baked venv off
+    # requirements.lock. uv accepts repeated --constraint flags, so this stacks on
+    # the agent freeze. Guarded on set+exists so bare-metal (var unset) is a no-op;
+    # the `uv sync --frozen` call above is intentionally left unconstrained.
+    local extra_constraint=()
+    if [ -n "${FITB_PIP_CONSTRAINTS:-}" ] && [ -f "$FITB_PIP_CONSTRAINTS" ]; then
+        extra_constraint=(--constraint "$FITB_PIP_CONSTRAINTS")
+        _log "Pinning Fox layer against committed lock: $FITB_PIP_CONSTRAINTS"
+    fi
+
     # 2) Fox-owned additions into the SAME venv (installed with uv pip install so
     # there is no resolver drift away from the agent lock's pins).
     _log "Installing hermes-webui into the agent venv..."
     if [ -f "$app/hermes-webui/requirements.txt" ]; then
         uv pip install --python "$agent_py" --constraint "$agent_constraint" \
+            "${extra_constraint[@]}" \
             -r "$app/hermes-webui/requirements.txt"
     elif [ -f "$app/hermes-webui/setup.py" ] || \
          grep -q '^\[build-system\]' "$app/hermes-webui/pyproject.toml" 2>/dev/null; then
         uv pip install --python "$agent_py" --constraint "$agent_constraint" \
+            "${extra_constraint[@]}" \
             -e "$app/hermes-webui"
     else
         _die "hermes-webui has no requirements.txt, setup.py, or installable pyproject.toml"
@@ -382,10 +403,12 @@ _pip_install_docker() {
 
     _log "Installing fox-overlay into the agent venv..."
     uv pip install --python "$agent_py" --constraint "$agent_constraint" \
+        "${extra_constraint[@]}" \
         -e "$FITB_OVERLAY_DIR"
 
     _log "Installing supervisor into the agent venv..."
-    uv pip install --python "$agent_py" --constraint "$agent_constraint" supervisor
+    uv pip install --python "$agent_py" --constraint "$agent_constraint" \
+        "${extra_constraint[@]}" supervisor
 
     # 3) Memory cohort — re-owned as first-class Fox pins because upstream DELETED
     # the agent [mem0] extra (a0d425d60f). mem0ai 2.0.18 closes
@@ -396,6 +419,7 @@ _pip_install_docker() {
     # Qdrant SERVER binary (QDRANT_VERSION).
     _log "Installing memory cohort (mem0ai + qdrant-client) into the agent venv..."
     uv pip install --python "$agent_py" --constraint "$agent_constraint" \
+        "${extra_constraint[@]}" \
         mem0ai==2.0.18 qdrant-client==1.19.0
 }
 

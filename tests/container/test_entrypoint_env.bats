@@ -122,7 +122,16 @@ INSTALL_CORE="$BATS_TEST_DIRNAME/../../packages/install-core/install-core.sh"
 }
 
 @test "v0.8.0 boot-brick: install-core installs supervisor into the venv the entrypoint execs" {
-  run grep -F 'uv pip install --python "$agent_py" --constraint "$agent_constraint" supervisor' "$INSTALL_CORE"
+  # Robust to the Fox-layer --constraint list being wrapped across lines (the
+  # lock constraint #1028 added a "${extra_constraint[@]}" arg, so this install
+  # is no longer a single literal line): join line-continuations first, then
+  # assert a `uv pip install ... supervisor` invocation that targets the agent
+  # venv python. Regression seed is unchanged — supervisor must land in the SAME
+  # uv venv the entrypoint execs supervisord from (--python "$agent_py"), never a
+  # stale/system pip.
+  local joined="$BATS_TEST_TMPDIR/install-core.joined"
+  awk '{while(sub(/\\[[:space:]]*$/,"")){getline nxt; $0=$0" "nxt} print}' "$INSTALL_CORE" > "$joined"
+  run grep -E 'uv pip install .*--python "\$agent_py".* supervisor( |$)' "$joined"
   [ "$status" -eq 0 ]
 }
 

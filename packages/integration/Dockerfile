@@ -205,13 +205,18 @@ COPY forks/hermes-webui /app/hermes-webui
 # (slow) forks+uv layer cache.
 COPY packages/fox-overlay /app/fox-overlay
 
-# ── requirements.lock (merged freeze — CI lock-gate baseline) ─────────────────
+# ── requirements.lock (merged freeze — build constraint + CI lock-gate baseline) ─
 # Fox-owned merged freeze of the real built image (agent uv.lock cohort + the
-# Fox-added webui/overlay/supervisor/memory cohort). It is NOT consumed as a pip
-# constraints file any more (the build installs from the agent's own uv.lock via
-# `uv sync --frozen`); it is COPYd so the CI "Verify lock consistency" gate can
-# diff it against the live `uv pip freeze` of the baked venv. Regenerate from the
-# built image: see packages/integration/requirements.lock header.
+# Fox-added webui/overlay/supervisor/memory cohort). It is consumed two ways:
+#   1. As a --constraint on the non-frozen Fox layer (webui/overlay/supervisor +
+#      mem0ai/qdrant-client), wired via FITB_PIP_CONSTRAINTS in the install-core
+#      RUN below. Without it, mem0's transitive deps (e.g. posthog) float to
+#      latest-compatible at build time and drift the baked venv off the lock. The
+#      agent cohort stays frozen via its OWN uv.lock (`uv sync --frozen`) and does
+#      not read this constraint.
+#   2. As the baseline the CI "Verify lock consistency" gate diffs against the
+#      live `uv pip freeze` of the baked venv.
+# Regenerate from the built image: see packages/integration/requirements.lock header.
 COPY packages/integration/requirements.lock /app/requirements.lock
 
 # ── install-core.sh — patches, uv install, supervisord.conf ───────────────────
@@ -228,6 +233,7 @@ RUN set -eux; \
     FITB_CONTEXT=docker \
     FITB_SKIP_BINARIES=1 \
     FITB_OVERLAY_DIR=/app/fox-overlay \
+    FITB_PIP_CONSTRAINTS=/app/requirements.lock \
     FITB_DISABLE_WEBUI_OVERLAY=${FITB_DISABLE_WEBUI_OVERLAY} \
     FITB_DISABLE_AGENT_OVERLAY=${FITB_DISABLE_AGENT_OVERLAY} \
     bash /tmp/install-core.sh; \
