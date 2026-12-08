@@ -63,6 +63,11 @@ _SETUP_PREFIXES = (
     "/readyz",
     "/version",
     "/capabilities",
+    # /skillset (INSTANCE_CONTRACT §4.6, contract surface 5) is in the same
+    # family: the Fleet conformance / release contract-assert gate probes it
+    # before onboarding completes. Without this exemption it 302s to /setup
+    # and the manifest never serves (release contract-assert surface-5 FAIL).
+    "/skillset",
     # Auth flow: check_auth redirects /setup → login?next=/setup, so
     # /login and /api/auth/ must be exempt to break the chicken-and-egg
     # (patch 003 places the onboarding redirect before check_auth).
