@@ -56,3 +56,34 @@ CVE-2026-56854
 CVE-2026-46602
 # golang.org/x/image v0.41.0 -> fixed v0.45.0 (needs a fixed tailscale release)
 CVE-2026-46603
+
+# node-tar bundled in npm (fix 7.5.24 / 8.0.0) — cluster disclosed 2026-12-08.
+# NOT an application dependency and NOT remediable at a control point in this
+# repo: this is the node-tar vendored INSIDE npm itself. The Dockerfile installs
+# npm@latest (currently 12.2.3) for install-tooling, and npm 12.2.3 bundles
+# node-tar 7.5.22. There is no npm release yet that bundles tar>=7.5.24, so there
+# is no in-repo control point — the root package.json "tar": "^7.5.16" is NOT the
+# image's tar (npm's vendored copy is what Trivy reports as "tar (package.json)").
+# Reachable only by npm's own package-install path (image build / install
+# tooling), not the Fox runtime request path (webui/agent). Accept until an npm
+# release bundles node-tar>=7.5.24, then drop this block. Tracking: #925.
+CVE-2026-140229
+CVE-2026-140230
+CVE-2026-140231
+CVE-2026-140234
+CVE-2026-140235
+CVE-2026-140236
+CVE-2026-140238
+CVE-2026-140239
+CVE-2026-140240
+CVE-2026-140241
+CVE-2026-140242
+CVE-2026-140244
+CVE-2026-140245
+CVE-2026-140246
+CVE-2026-140247
+CVE-2026-140248
+CVE-2026-140249
+CVE-2026-140250
+CVE-2026-140251
+CVE-2026-140252
