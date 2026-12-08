@@ -614,6 +614,16 @@ jobs:
           # v0.8.0: the venv is uv-built at /app/hermes-agent/.venv, so freeze it
           # with `uv pip freeze --python <venv>` (uv is present in the image as a
           # build tool; the venv itself carries no pip to `python -m pip freeze`).
+          #
+          # NB (spec step 11, documented decision): a `cd forks/hermes-agent &&
+          # uv lock --check` upstream-drift tripwire is DELIBERATELY NOT added.
+          # (1) It would be flaky: the agent's [tool.uv] exclude-newer is RELATIVE
+          # ("3 days", stored as exclude-newer-span "P3D"), so `uv lock --check`
+          # re-resolves against a shifting window and can fail spuriously as new
+          # releases land. (2) It would be redundant: the submodule is a single
+          # pinned commit carrying pyproject.toml AND uv.lock together, so the
+          # lock can never drift from pyproject at a given pin. The real build's
+          # `uv sync --frozen` already fails hard if the committed lock is stale.
           docker cp test-fox:/app/requirements.lock /tmp/lock-from-image.txt
           grep -v '^#' /tmp/lock-from-image.txt | grep -v '^$' | sort > /tmp/lock.txt
           docker exec test-fox uv pip freeze --python /app/hermes-agent/.venv --exclude-editable 2>/dev/null | sort > /tmp/freeze.txt

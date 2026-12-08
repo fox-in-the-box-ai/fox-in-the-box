@@ -357,31 +357,46 @@ _pip_install_docker() {
         --project "$app/hermes-agent" \
         --extra anthropic --extra bedrock --extra google
 
+    # Freeze the agent cohort right after sync and CONSTRAIN every subsequent
+    # (non-frozen) install against it, so adding webui/overlay/supervisor/memory
+    # can never DOWNGRADE a pin the agent lock chose (e.g. numpy/pydantic_core):
+    # a conflicting requirement now fails the build loudly instead of silently
+    # mutating the agent closure out from under the lock. New (memory/webui-only)
+    # packages are unaffected — a constraint caps versions, it never requires.
+    local agent_constraint="/tmp/fitb-agent-venv.constraint"
+    uv pip freeze --python "$agent_py" --exclude-editable > "$agent_constraint"
+
     # 2) Fox-owned additions into the SAME venv (installed with uv pip install so
     # there is no resolver drift away from the agent lock's pins).
     _log "Installing hermes-webui into the agent venv..."
     if [ -f "$app/hermes-webui/requirements.txt" ]; then
-        uv pip install --python "$agent_py" -r "$app/hermes-webui/requirements.txt"
+        uv pip install --python "$agent_py" --constraint "$agent_constraint" \
+            -r "$app/hermes-webui/requirements.txt"
     elif [ -f "$app/hermes-webui/setup.py" ] || \
          grep -q '^\[build-system\]' "$app/hermes-webui/pyproject.toml" 2>/dev/null; then
-        uv pip install --python "$agent_py" -e "$app/hermes-webui"
+        uv pip install --python "$agent_py" --constraint "$agent_constraint" \
+            -e "$app/hermes-webui"
     else
         _die "hermes-webui has no requirements.txt, setup.py, or installable pyproject.toml"
     fi
 
     _log "Installing fox-overlay into the agent venv..."
-    uv pip install --python "$agent_py" -e "$FITB_OVERLAY_DIR"
+    uv pip install --python "$agent_py" --constraint "$agent_constraint" \
+        -e "$FITB_OVERLAY_DIR"
 
     _log "Installing supervisor into the agent venv..."
-    uv pip install --python "$agent_py" supervisor
+    uv pip install --python "$agent_py" --constraint "$agent_constraint" supervisor
 
     # 3) Memory cohort — re-owned as first-class Fox pins because upstream DELETED
-    # the agent [mem0] extra (a0d425d60f). mem0ai/qdrant-client carry only
-    # lower-bound constraints that the agent cohort already in the venv satisfies,
-    # so this stays wheels-only. The qdrant-client PIP pin (1.19.0) is deliberately
-    # independent of the standalone Qdrant SERVER binary (QDRANT_VERSION).
+    # the agent [mem0] extra (a0d425d60f). mem0ai 2.0.18 closes
+    # GHSA-5324-3w58-qpp2 (cross-tenant memory leak); it + qdrant-client carry
+    # only lower-bound constraints that the agent cohort already satisfies, so
+    # this stays wheels-only (both are pure py3-none-any wheels). The
+    # qdrant-client PIP pin (1.19.0) is deliberately independent of the standalone
+    # Qdrant SERVER binary (QDRANT_VERSION).
     _log "Installing memory cohort (mem0ai + qdrant-client) into the agent venv..."
-    uv pip install --python "$agent_py" mem0ai==2.0.10 qdrant-client==1.19.0
+    uv pip install --python "$agent_py" --constraint "$agent_constraint" \
+        mem0ai==2.0.18 qdrant-client==1.19.0
 }
 
 # Bare-metal / .deb: pip-built venv (P6 follow-up — kept unchanged except the
@@ -427,7 +442,7 @@ _pip_install_bare_metal() {
     "$pip_cmd" install -e "$FITB_OVERLAY_DIR" "${constraints_flag[@]}" --quiet --no-cache-dir
 
     _log "Installing memory cohort (mem0ai + qdrant-client)..."
-    "$pip_cmd" install mem0ai==2.0.10 qdrant-client==1.19.0 \
+    "$pip_cmd" install mem0ai==2.0.18 qdrant-client==1.19.0 \
         "${constraints_flag[@]}" --quiet --no-cache-dir
 
     _log "Installing supervisor..."

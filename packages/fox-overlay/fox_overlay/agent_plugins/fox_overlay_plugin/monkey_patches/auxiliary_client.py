@@ -45,16 +45,31 @@ _DEFAULT_WRAP_SENTINEL = "_fox_patched_auxiliary_default_fallback"
 
 
 def _fox_route_pinned(cfg: dict) -> bool:
-    """True when the task's own config pins a route, mirroring upstream
-    ``_layer_over_inherited``: a non-auto provider, an explicit model, or an
-    explicit base_url. When pinned, the default's whole route group is dropped."""
+    """True when the task's own config pins ANY route key, so the global
+    default's whole route group (``_AUX_ROUTE_KEYS``) is dropped before layering.
+
+    Broadened at v0.23.6: checking only provider/model/base_url leaked a
+    default's provider+base_url when a task pinned ONLY a credential key
+    (default = vendor-A full route, task api_key = vendor-B → A's endpoint with
+    B's key). Any route key the task owns (api_key/key_env/api_key_env/api_mode/
+    reasoning_effort too) counts. Empty-string placeholders do NOT pin — they
+    mean "follow the default"; `provider: auto` is such a placeholder. A
+    non-string value (e.g. ``reasoning_effort: false``) is an explicit choice."""
     cfg = cfg if isinstance(cfg, dict) else {}
-    provider = str(cfg.get("provider") or "").strip().lower()
-    return (
-        provider not in ("", "auto")
-        or bool(str(cfg.get("model") or "").strip())
-        or bool(str(cfg.get("base_url") or "").strip())
-    )
+    for key in _u_atc._AUX_ROUTE_KEYS:
+        if key not in cfg:
+            continue
+        val = cfg[key]
+        if val is None:
+            continue
+        if isinstance(val, str):
+            s = val.strip()
+            if s == "" or (key == "provider" and s.lower() == "auto"):
+                continue
+            return True
+        # A non-string route value is an explicit, non-placeholder choice.
+        return True
+    return False
 
 
 def _fox_auxiliary_default() -> dict:

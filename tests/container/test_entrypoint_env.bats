@@ -101,3 +101,37 @@ _load_env() {
   [[ "$output" == *"KEY=sk-valid-123"* ]]
   [[ "$output" != *"WARN:"* ]]
 }
+
+# ---------------------------------------------------------------------------
+# Boot-brick gate (v0.8.0 / CI round 1): supervisord moved from the dropped
+# system `pip install supervisor` to the uv-built venv. The entrypoint must
+# exec it from /app/hermes-agent/.venv/bin — the SAME venv install-core.sh
+# installs supervisor into — or PID 1 dies before any program starts, invisible
+# until the /health timeout. These are the regression seeds for that class.
+# ---------------------------------------------------------------------------
+INSTALL_CORE="$BATS_TEST_DIRNAME/../../packages/install-core/install-core.sh"
+
+@test "v0.8.0 boot-brick: entrypoint execs supervisord from the uv venv" {
+  run grep -F 'exec /app/hermes-agent/.venv/bin/supervisord' "$ENTRYPOINT"
+  [ "$status" -eq 0 ]
+}
+
+@test "v0.8.0 boot-brick: entrypoint does NOT exec the stale /usr/local/bin/supervisord" {
+  run grep -F 'exec /usr/local/bin/supervisord' "$ENTRYPOINT"
+  [ "$status" -ne 0 ]
+}
+
+@test "v0.8.0 boot-brick: install-core installs supervisor into the venv the entrypoint execs" {
+  run grep -F 'uv pip install --python "$agent_py" --constraint "$agent_constraint" supervisor' "$INSTALL_CORE"
+  [ "$status" -eq 0 ]
+}
+
+@test "v0.8.0 boot-brick: all three supervisord program PATHs point at the uv venv" {
+  # A stale ${app}/venv/bin would resolve python/hermes to the base interpreter
+  # with zero Fox deps → ModuleNotFound on first import of every program.
+  run grep -Fc 'PATH="${venv_bin}:/usr/local/bin:/usr/bin:/bin"' "$INSTALL_CORE"
+  [ "$status" -eq 0 ]
+  [ "$output" -eq 3 ]
+  run grep -F 'venv_bin="$app/hermes-agent/.venv/bin"' "$INSTALL_CORE"
+  [ "$status" -eq 0 ]
+}

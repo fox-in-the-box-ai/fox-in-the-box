@@ -1,4 +1,17 @@
 # syntax=docker/dockerfile:1
+
+# ── uv binary stage (build-time only) ─────────────────────────────────────────
+# The uv binary is COPYd into the runtime stage below and drives install-core's
+# `uv sync --frozen` / `uv pip install`. uv is MANDATORY (see the runtime stage).
+# Pinned by DIGEST, not just tag: a variable cannot be expanded in a
+# `COPY --from=<image:tag>` reference, so uv must come from a NAMED stage, and
+# the digest is the real supply-chain pin (the tag is a readable label). Bump
+# UV_VERSION and UV_DIGEST together after verifying the new manifest. Build-time
+# only — uv is never invoked on the boot path.
+ARG UV_VERSION=0.12.3
+ARG UV_DIGEST=sha256:2d890623d310b57771ce840f0da5eed5fc6d657da05ffaa45d82797b53fa3abc
+FROM ghcr.io/astral-sh/uv:${UV_VERSION}@${UV_DIGEST} AS uvbin
+
 FROM python:3.14-slim
 
 # ── build args ────────────────────────────────────────────────────────────────
@@ -32,13 +45,6 @@ ARG QDRANT_VERSION=v1.19.1
 # CPU binaries for both ubuntu-x64 and ubuntu-arm64. Avoid "latest"; pick a
 # tested tag and bump deliberately. (#9)
 ARG LLAMACPP_VERSION=b9026
-# Pin UV_VERSION — the uv binary is COPYd from the first-party astral distroless
-# image (below) and drives the build-time `uv sync --frozen` / `uv pip install`
-# in install-core.sh. Pinned by tag (never "latest"), mirroring the
-# QDRANT/LLAMACPP discipline; this is the resolver line that produced the agent
-# submodule's uv.lock (hermes-agent pm pins uv here). Build-time only — uv is
-# never invoked on the boot path. Verify the pulled digest at build.
-ARG UV_VERSION=0.12.3
 # FITB_VERSION: written to /app/version.txt for migrations and display.
 # hermes-agent / hermes-webui are copied from forks/ at build time (requires submodules).
 ARG FITB_VERSION=v0.1.0
@@ -112,7 +118,7 @@ RUN curl -fsSL "https://pkgs.tailscale.com/stable/debian/$(lsb_release -cs).noar
 # the resolver + lock own the floor; there is no image-level setuptools to pin.
 # supervisor is no longer pip-installed here either — it rides the Fox-owned
 # `uv pip install` in install-core.sh (same venv as the apps).
-COPY --from=ghcr.io/astral-sh/uv:${UV_VERSION} /uv /uvx /usr/local/bin/
+COPY --from=uvbin /uv /uvx /usr/local/bin/
 
 # ── Qdrant binary ─────────────────────────────────────────────────────────────
 RUN set -eux; \
