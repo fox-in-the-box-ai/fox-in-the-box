@@ -1,18 +1,29 @@
 """Fox: gate Bedrock auth on EC2/Lightsail IMDS instance roles.
 
 Upstream Hermes treats any boto3-resolved credential as authenticated
-Bedrock (``resolve_aws_auth_env_var`` → ``\"iam-role\"``). On AWS VMs the
+Bedrock (``resolve_aws_auth_env_var`` → ``"iam-role"``). On AWS VMs the
 default instance profile is always reachable via IMDS, so Fox/WebUI show
-Bedrock as logged in (mislabelled \"OAuth\") and auto-select it — then
+Bedrock as logged in (mislabelled "OAuth") and auto-select it — then
 ``InvokeModel`` fails with AccessDenied when the role has no Bedrock
 rights.
 
-Default Fox behaviour: ignore botocore credential method ``iam-role``
-unless ``HERMES_BEDROCK_ALLOW_INSTANCE_ROLE=1`` (or ``true``/``yes``).
+Default Fox behaviour: ignore an EC2/Lightsail IMDS instance role unless
+``HERMES_BEDROCK_ALLOW_INSTANCE_ROLE=1`` (or ``true``/``yes``).
 
-Explicit sources still count: bearer token, access keys, ``AWS_PROFILE``,
-ECS container URI, IRSA web identity, and non-IMDS boto3 methods
-(``shared-credentials-file``, ``container-role``, etc.).
+Re-anchored for agent v0.23.6: upstream added a native ``instance_metadata``
+keyword to ``resolve_aws_auth_env_var`` / ``has_aws_credentials`` /
+``_boto3_chain_has_credentials`` — passing ``instance_metadata=False`` makes
+boto3 skip the EC2 metadata (169.254.169.254) lookup for that call only.
+That is exactly the gate Fox wants, so the overlay now simply FORWARDS
+``instance_metadata=False`` by default (unless the opt-in env var is set)
+instead of the old post-hoc ``credentials.method`` probe. Explicit env-var
+sources (bearer token, access keys, ``AWS_PROFILE``) and non-IMDS boto3
+methods (``shared-credentials-file``, ECS/container role, assume-role, IRSA
+web identity) still count — boto3 only loses the EC2 instance-profile leg.
+One cosmetic consequence: upstream reports every boto3-chain hit as
+``"iam-role"`` (it never exposed finer method strings), so ``key_source``
+in the auth-status panel is ``"iam-role"`` for those, not the old
+finer-grained method name. The security behaviour is unchanged.
 """
 
 from __future__ import annotations
@@ -27,29 +38,10 @@ _ADAPTER_SENTINEL = "_fox_patched_bedrock_imds_gate"
 _AUTH_STATUS_SENTINEL = "_fox_patched_bedrock_auth_status"
 _ALLOW_ENV = "HERMES_BEDROCK_ALLOW_INSTANCE_ROLE"
 
-# botocore InstanceMetadataProvider reports method \"iam-role\".
-_IMDS_METHODS = frozenset({"iam-role"})
-
 
 def instance_role_allowed(env: Optional[Dict[str, str]] = None) -> bool:
     e = env if env is not None else os.environ
     return str(e.get(_ALLOW_ENV, "")).strip().lower() in ("1", "true", "yes")
-
-
-def _boto3_credential_method() -> Optional[str]:
-    """Return botocore's credential ``method`` string, or None."""
-    try:
-        import botocore.session
-
-        session = botocore.session.get_session()
-        credentials = session.get_credentials()
-        if credentials is None:
-            return None
-        method = getattr(credentials, "method", None)
-        # Empty/missing method returns "" so the caller gates conservatively.
-        return str(method) if method else ""
-    except Exception:
-        return None
 
 
 def apply_bedrock_adapter_patches() -> None:
@@ -67,26 +59,26 @@ def apply_bedrock_adapter_patches() -> None:
 
     def resolve_aws_auth_env_var(
         env: Optional[Dict[str, str]] = None,
+        *,
+        instance_metadata: bool = True,
     ) -> Optional[str]:
-        source = _orig_resolve(env)
-        if source != "iam-role":
-            return source
-        # Upstream labels every boto3 fallback as \"iam-role\". Re-check the
-        # real botocore method so ~/.aws/credentials still works without
-        # AWS_PROFILE, while IMDS instance roles stay gated.
-        method = _boto3_credential_method()
-        if method in _IMDS_METHODS or method in (None, ""):
-            # Empty method: conservative — treat as IMDS-like on AWS hosts.
-            if not instance_role_allowed(env):
-                return None
-            return "iam-role"
-        # shared-credentials-file, container-role, assume-role, …
-        return method
+        # Force the native IMDS leg OFF unless the opt-in env var is set. A caller
+        # that already requested instance_metadata=False keeps that narrower
+        # intent: the gate only ever REMOVES the IMDS leg, never adds it back.
+        effective = instance_metadata and instance_role_allowed(env)
+        return _orig_resolve(env, instance_metadata=effective)
 
-    def has_aws_credentials(env: Optional[Dict[str, str]] = None) -> bool:
-        # Do not fall through to upstream's second boto3 probe — that would
-        # re-accept IMDS after we gated resolve_aws_auth_env_var.
-        return resolve_aws_auth_env_var(env) is not None
+    def has_aws_credentials(
+        env: Optional[Dict[str, str]] = None,
+        *,
+        instance_metadata: bool = True,
+    ) -> bool:
+        # Route through the gated resolver above rather than upstream's own
+        # second boto3 probe — that probe would re-accept IMDS after we gated it.
+        return (
+            resolve_aws_auth_env_var(env, instance_metadata=instance_metadata)
+            is not None
+        )
 
     ba.resolve_aws_auth_env_var = resolve_aws_auth_env_var
     ba.has_aws_credentials = has_aws_credentials
@@ -109,7 +101,7 @@ def apply_auth_status_patch() -> None:
     if getattr(upstream, _AUTH_STATUS_SENTINEL, False):
         return
 
-    def get_auth_status(provider_id: str) -> Dict[str, Any]:
+    def get_auth_status(provider_id: Optional[str] = None) -> Dict[str, Any]:
         result = upstream(provider_id)
         if not isinstance(result, dict):
             return result

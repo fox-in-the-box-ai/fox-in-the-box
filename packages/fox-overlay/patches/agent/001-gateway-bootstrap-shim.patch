@@ -1,10 +1,10 @@
 diff --git a/gateway/run_startup.py b/gateway/run_startup.py
 --- a/gateway/run_startup.py
 +++ b/gateway/run_startup.py
-@@ -1026,6 +1026,31 @@
-         """Plugins, relay, hooks, then crash/clean-exit recovery of processes and sessions."""
-         from gateway.run import _hermes_home
-         self._start_register_plugins_relay_hooks()
+@@ -1188,6 +1188,31 @@ class GatewayStartupMixin:
+         with _log_suppressed(logging.WARNING, "plugin re-wire subscription failed", exc_info=True):
+             from hermes_cli.plugins import get_plugin_manager
+             self._subscribe_plugin_rewire(get_plugin_manager())
 +        # === FITB ===
 +        # Trigger fox-overlay's agent plugins so the monkey-patches actually
 +        # fire at gateway boot. Upstream's PluginManager (which discovers
