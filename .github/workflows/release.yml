@@ -41,6 +41,7 @@ jobs:
 
   # ── .deb build (amd64 + arm64, native runners) ───────────────────────────────
   build-deb:
+    if: ${{ !cancelled() && false }}  # DEFERRED to v0.8.1: the .deb postinst runs install-core's bare-metal pip path, which can't resolve the v0.8.0 pins (qdrant-client==1.19.0) on the host Python — the #989 bare-metal migration is not done yet (#1037). Re-enable when it lands.
     name: Build .deb (${{ matrix.arch }})
     strategy:
       matrix:
@@ -66,6 +67,7 @@ jobs:
 
   # ── .deb smoke test ───────────────────────────────────────────────────────────
   deb-smoke-test:
+    if: ${{ !cancelled() && false }}  # DEFERRED to v0.8.1: the .deb postinst runs install-core's bare-metal pip path, which can't resolve the v0.8.0 pins (qdrant-client==1.19.0) on the host Python — the #989 bare-metal migration is not done yet (#1037). Re-enable when it lands.
     name: .deb smoke test (amd64)
     needs: build-deb
     runs-on: ubuntu-22.04
@@ -83,6 +85,7 @@ jobs:
 
   # ── Publish to apt.foxinthebox.io ─────────────────────────────────────────────
   publish-apt:
+    if: ${{ !cancelled() && false }}  # DEFERRED to v0.8.1: the .deb postinst runs install-core's bare-metal pip path, which can't resolve the v0.8.0 pins (qdrant-client==1.19.0) on the host Python — the #989 bare-metal migration is not done yet (#1037). Re-enable when it lands.
     name: Publish to apt.foxinthebox.io
     needs: [build-deb, deb-smoke-test]
     runs-on: ubuntu-22.04
@@ -347,7 +350,7 @@ jobs:
 
   release:
     name: Create GitHub Release
-    needs: [wait-for-electron, deb-smoke-test, promote-container]
+    needs: [wait-for-electron, promote-container]
     runs-on: ubuntu-latest
 
     permissions:
@@ -419,13 +422,6 @@ jobs:
           name: fox-macos
           path: release-artifacts/macos
 
-      - name: Download .deb artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          pattern: deb-*
-          path: release-artifacts/deb
-          merge-multiple: true
-
       - name: Extract release notes from CHANGELOG
         id: changelog
         run: |
@@ -452,6 +448,5 @@ jobs:
             release-artifacts/macos/*.zip
             release-artifacts/macos/latest*.yml
             release-artifacts/macos/*.blockmap
-            release-artifacts/deb/*.deb
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
