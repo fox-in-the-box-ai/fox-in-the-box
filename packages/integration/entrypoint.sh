@@ -161,6 +161,26 @@ chown -R foxinthebox:foxinthebox \
 # /data/data/tailscale is kept root-owned so tailscaled can write state.
 chown root:root /data/run /data/data/tailscale
 
+# Seed the Fox persona into $HERMES_HOME (/data/data/hermes) before the memory
+# preflight / gateway load_config below. v0.23.6 _ensure_default_soul_md() seeds
+# its in-code default but preserves any SOUL it doesn't recognize as a legacy
+# template, so planting the Fox SOUL first makes it stick. Seed-if-absent never
+# clobbers a user-customized SOUL and is idempotent across restarts.
+# FITB_DISABLE_AGENT_OVERLAY=1 reproduces the retired _install_soul guard: a
+# disabled-overlay build boots vanilla Hermes (§19.4 additive & removable).
+if [ "${FITB_DISABLE_AGENT_OVERLAY:-0}" != "1" ]; then
+    _fox_soul_src=/app/fox-overlay/agent_overlay/SOUL.md
+    _fox_soul_dest=/data/data/hermes/SOUL.md
+    if [ -f "$_fox_soul_src" ] && [ ! -f "$_fox_soul_dest" ]; then
+        mkdir -p /data/data/hermes
+        cp "$_fox_soul_src" "$_fox_soul_dest"
+        chown foxinthebox:foxinthebox "$_fox_soul_dest"
+        echo "[entrypoint] seeded Fox SOUL.md -> $_fox_soul_dest"
+    fi
+else
+    echo "[entrypoint] skipping Fox SOUL seed (agent overlay disabled)"
+fi
+
 # v0.7.9 #145: /app/workspace is bind-mounted from the host (see
 # packages/electron/src/docker-manager.js + packages/scripts/install.sh).
 # Pre-fix, this path lived on the container's writable layer and was wiped
@@ -257,7 +277,7 @@ fi
 # writable by the gateway user.
 _preflight_cmd=(env HOME=/app HERMES_HOME=/data/data/hermes \
     PYTHONPATH=/data/apps/hermes-agent MEM0_TELEMETRY=False \
-    /app/scripts/run-with-env.sh python3 -m plugins.memory.mem0_oss.preflight)
+    /app/scripts/run-with-env.sh /app/hermes-agent/.venv/bin/python3 -m plugins.memory.mem0_oss.preflight)
 if command -v runuser >/dev/null 2>&1; then
     runuser -u foxinthebox -- "${_preflight_cmd[@]}" \
         || echo "[entrypoint] WARN: memory preflight failed (non-fatal; memory state will be evaluated by the gateway)"

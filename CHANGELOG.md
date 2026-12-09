@@ -9,6 +9,12 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+
+- A fresh install now boots with the Fox persona instead of the upstream Hermes default. The container entrypoint seeds the Fox `SOUL.md` into the assistant's home directory on first run, and never overwrites a customized one. A build made with the agent overlay disabled still boots vanilla Hermes. (#1031)
+- The "Add Custom Provider" option in Settings works again. The web UI now loads the `custom-providers.js` extension across the container and desktop install paths, matching the shipped image's script set. (#144)
+- Settings changes for Local AI fallback, the hostname prompt, the custom Ollama URL, and the Tailscale power-user flags persist again. The web UI's save step had been dropping these keys after the `v0.52.763` overlay re-anchor introduced an import-time allow-list that the Fox keys were never added to. (#1034)
+
 ## [0.7.73] — 2026-12-07
 
 ### Changed
