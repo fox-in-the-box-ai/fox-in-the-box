@@ -1,8 +1,9 @@
 """Phase 6 regression tests for fox_overlay.webui_patches.config.
 
 Covers:
-* Module-scope additions: _SETTINGS_DEFAULTS + _SETTINGS_BOOL_KEYS gain
-  the 9+4 Fox keys.
+* Module-scope additions: _SETTINGS_DEFAULTS + _SETTINGS_BOOL_KEYS +
+  _SETTINGS_ALLOWED_KEYS gain the Fox keys (allow-list membership is the
+  #1034 regression — without it save_settings silently drops Fox keys).
 * Function patches applied (sentinels set) for reload_config, save_settings,
   and (v0.7.4 #303) get_available_models wrap.
 * Anchor self-check fires on drift in any of the patched functions.
@@ -19,7 +20,11 @@ import sys
 import pytest
 
 
-# Upstream stub matching merge-base 9e31a2a around the anchor regions.
+# Upstream stub around the anchor regions. Refreshed to v0.52.763's shape:
+# save_settings() persists only keys in the precomputed _SETTINGS_ALLOWED_KEYS
+# (built at import from a snapshot of _SETTINGS_DEFAULTS minus an exclusion
+# set). Fox keys injected via setdefault() after import are NOT in the
+# allow-list unless the overlay adds them — modelling the #1034 regression.
 # Trimmed to the bare minimum needed by the substitution anchors —
 # unrelated code is collapsed to comments to keep the stub short.
 _UPSTREAM_CONFIG_SOURCE = '''\
@@ -102,6 +107,14 @@ _SETTINGS_BOOL_KEYS = {
     "api_redact_enabled",
 }
 
+# v0.52.763 re-anchor: precomputed at import time from a snapshot of
+# _SETTINGS_DEFAULTS, minus an exclusion set. Keys added to _SETTINGS_DEFAULTS
+# AFTER import (the overlay's setdefault additions) are absent here unless the
+# overlay explicitly updates this set — the heart of #1034.
+_SETTINGS_ALLOWED_KEYS = set(_SETTINGS_DEFAULTS.keys()) - {
+    "password_hash",
+}
+
 _SETTINGS_LANG_RE = None  # placeholder
 
 
@@ -120,8 +133,9 @@ def save_settings(settings: dict) -> dict:
     current = load_settings()
     pending_theme = current.get("theme")
     pending_skin = current.get("skin")
-    if isinstance(settings, dict):
-        for k, v in settings.items():
+    for k, v in settings.items():
+        # v0.52.763: unknown / non-allow-listed keys are dropped here.
+        if k in _SETTINGS_ALLOWED_KEYS:
             # Coerce bool keys
             if k in _SETTINGS_BOOL_KEYS:
                 v = bool(v)
@@ -210,6 +224,20 @@ def test_apply_adds_fox_bool_keys(fresh_config):
     for key in ("local_fallback_enabled", "hostname_prompted",
                 "tailscale_accept_routes", "tailscale_accept_dns"):
         assert key in _u._SETTINGS_BOOL_KEYS, f"missing bool key: {key}"
+
+
+def test_apply_adds_fox_keys_to_allowlist(fresh_config):
+    """#1034: every Fox key must reach _SETTINGS_ALLOWED_KEYS, else
+    save_settings() silently drops it (the v0.52.763 re-anchor gates writes
+    on allow-list membership)."""
+    _u, patch_mod = fresh_config
+    patch_mod.apply()
+    for key in ("local_fallback_enabled", "hostname_prompted",
+                "tailscale_login_server", "tailscale_advertise_routes",
+                "tailscale_advertise_tags", "tailscale_accept_routes",
+                "tailscale_accept_dns", "tailscale_exit_node",
+                "ollama_custom_url"):
+        assert key in _u._SETTINGS_ALLOWED_KEYS, f"missing allow-list key: {key}"
 
 
 def test_apply_preserves_upstream_defaults(fresh_config):
