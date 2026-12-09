@@ -309,18 +309,6 @@ _apply_removals() {
     done
 }
 
-# ── 8. SOUL.md ────────────────────────────────────────────────────────────────
-_install_soul() {
-    [ "$FITB_DISABLE_AGENT_OVERLAY" = "1" ] && { _log "Skipping SOUL.md (overlay disabled)"; return 0; }
-    local src="$FITB_OVERLAY_DIR/agent_overlay/SOUL.md"
-    local dest="$FITB_APP_DIR/hermes-agent/docker/SOUL.md"
-
-    [ -f "$src" ]  || _die "SOUL.md missing at $src"
-    [ -d "$(dirname "$dest")" ] || _die "hermes-agent/docker/ missing — upstream layout changed?"
-    cp "$src" "$dest"
-    _log "Installed Fox SOUL.md → $dest"
-}
-
 # ── 9. Python install ─────────────────────────────────────────────────────────
 # Two deliberately divergent contexts (P6 convergence tracked under #989):
 #   • docker      → uv builds the venv at /app/hermes-agent/.venv from the
@@ -675,7 +663,7 @@ stdout_logfile_maxbytes=10MB
 stdout_logfile_backups=3
 stderr_logfile_maxbytes=10MB
 stderr_logfile_backups=3
-environment=HOME="${app}",PYTHONPATH="${data}/apps/hermes-webui",HERMES_WEBUI_HOST="0.0.0.0",HERMES_WEBUI_AGENT_DIR="${data}/apps/hermes-agent",HERMES_WEBUI_STATE_DIR="${data}/state/webui",HERMES_HOME="${data}/data/hermes",ONBOARDING_PATH="${data}/config/onboarding.json",PATH="${venv_bin}:/usr/local/bin:/usr/bin:/bin",HERMES_ENV_PATH="${data}/config/hermes.env",SUPERVISORD_CONF="${conf_path}",HERMES_WEBUI_EXTENSION_DIR="${app}/fox-overlay/webui_static",HERMES_WEBUI_EXTENSION_SCRIPT_URLS="/extensions/onboarding-preview.js,/extensions/fox-overlay.js,/extensions/hostname-prompt.js,/extensions/fallback-polish.js,/extensions/stream-error-retry.js,/extensions/chat-model-preselect.js,/extensions/approval-explain.js",HERMES_WEBUI_EXTENSION_STYLESHEET_URLS="/extensions/fox-in-the-box.css",MEM0_TELEMETRY="False"
+environment=HOME="${app}",PYTHONPATH="${data}/apps/hermes-webui",HERMES_WEBUI_HOST="0.0.0.0",HERMES_WEBUI_AGENT_DIR="${data}/apps/hermes-agent",HERMES_WEBUI_STATE_DIR="${data}/state/webui",HERMES_HOME="${data}/data/hermes",ONBOARDING_PATH="${data}/config/onboarding.json",PATH="${venv_bin}:/usr/local/bin:/usr/bin:/bin",HERMES_ENV_PATH="${data}/config/hermes.env",SUPERVISORD_CONF="${conf_path}",HERMES_WEBUI_EXTENSION_DIR="${app}/fox-overlay/webui_static",HERMES_WEBUI_EXTENSION_SCRIPT_URLS="/extensions/onboarding-preview.js,/extensions/fox-overlay.js,/extensions/hostname-prompt.js,/extensions/fallback-polish.js,/extensions/stream-error-retry.js,/extensions/chat-model-preselect.js,/extensions/approval-explain.js,/extensions/custom-providers.js",HERMES_WEBUI_EXTENSION_STYLESHEET_URLS="/extensions/fox-in-the-box.css",MEM0_TELEMETRY="False"
 priority=40
 
 ; ── llama-server (local AI fallback — autostart=false) ───────────────────────
@@ -711,7 +699,6 @@ _apply_patches
 _install_webui_branding
 _install_memory_plugins
 _apply_removals
-_install_soul
 _pip_install
 _write_supervisord_conf
 

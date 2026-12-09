@@ -33,10 +33,11 @@
 "setup.html" = "fox-only"
 "setup.css" = "fox-only"
 "setup.js" = "fox-only"
-# Post-Phase-8 — Fox SOUL.md override (agent-side, copied into /app/hermes-agent/docker/SOUL.md
-# at Docker build time; upstream entrypoint then seeds it into $HERMES_HOME on first run).
-# Classified under [static] (not [python]) because it is a plain content file copied
-# verbatim, not an importable module. FITB_DISABLE_AGENT_OVERLAY=1 short-circuits the copy.
+# Post-Phase-8 — Fox SOUL.md override (agent-side). Seeded into $HERMES_HOME/SOUL.md
+# by the container entrypoint (seed-if-absent) before the memory preflight / gateway
+# load_config; the agent's _ensure_default_soul_md() then preserves it as a non-legacy
+# SOUL. Classified under [static] (not [python]) because it is a plain content file
+# copied verbatim, not an importable module.
 "agent_overlay/SOUL.md" = "fox-only"
 
 [python]
