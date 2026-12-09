@@ -250,6 +250,10 @@ RUN chmod +x /app/entrypoint.sh
 
 # ── runtime ───────────────────────────────────────────────────────────────────
 ENV FITB_DEV=${FITB_DEV}
+# Persist the overlay-disable flag (ARG above is build-scoped only) so the
+# entrypoint can honor it at runtime: a FITB_DISABLE_AGENT_OVERLAY=1 build must
+# boot vanilla Hermes (no Fox SOUL seed), per §19.4 additive & removable.
+ENV FITB_DISABLE_AGENT_OVERLAY=${FITB_DISABLE_AGENT_OVERLAY}
 # mem0's bundled PostHog telemetry stays off at every process boundary. The
 # image-level ENV covers processes outside supervisord's environment= lines
 # and the entrypoint's export (e.g. docker exec sessions).

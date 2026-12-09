@@ -310,7 +310,7 @@ def apply() -> None:
     _missing_allowed = sorted(k for k in _FOX_DEFAULTS if k not in _u._SETTINGS_ALLOWED_KEYS)
     _missing_bool = sorted(k for k in _FOX_BOOL_KEYS if k not in _u._SETTINGS_BOOL_KEYS)
     if _missing_allowed or _missing_bool:
-        raise RuntimeError(
+        raise AssertionError(
             "[fox-overlay] config patch: Fox settings keys did not reach the "
             "save_settings gate — they would be silently dropped on save.\n"
             "  missing from _SETTINGS_ALLOWED_KEYS: %s\n"

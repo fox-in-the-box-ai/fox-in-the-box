@@ -166,13 +166,19 @@ chown root:root /data/run /data/data/tailscale
 # its in-code default but preserves any SOUL it doesn't recognize as a legacy
 # template, so planting the Fox SOUL first makes it stick. Seed-if-absent never
 # clobbers a user-customized SOUL and is idempotent across restarts.
-_fox_soul_src=/app/fox-overlay/agent_overlay/SOUL.md
-_fox_soul_dest=/data/data/hermes/SOUL.md
-if [ -f "$_fox_soul_src" ] && [ ! -f "$_fox_soul_dest" ]; then
-    mkdir -p /data/data/hermes
-    cp "$_fox_soul_src" "$_fox_soul_dest"
-    chown foxinthebox:foxinthebox "$_fox_soul_dest"
-    echo "[entrypoint] seeded Fox SOUL.md -> $_fox_soul_dest"
+# FITB_DISABLE_AGENT_OVERLAY=1 reproduces the retired _install_soul guard: a
+# disabled-overlay build boots vanilla Hermes (§19.4 additive & removable).
+if [ "${FITB_DISABLE_AGENT_OVERLAY:-0}" != "1" ]; then
+    _fox_soul_src=/app/fox-overlay/agent_overlay/SOUL.md
+    _fox_soul_dest=/data/data/hermes/SOUL.md
+    if [ -f "$_fox_soul_src" ] && [ ! -f "$_fox_soul_dest" ]; then
+        mkdir -p /data/data/hermes
+        cp "$_fox_soul_src" "$_fox_soul_dest"
+        chown foxinthebox:foxinthebox "$_fox_soul_dest"
+        echo "[entrypoint] seeded Fox SOUL.md -> $_fox_soul_dest"
+    fi
+else
+    echo "[entrypoint] skipping Fox SOUL seed (agent overlay disabled)"
 fi
 
 # v0.7.9 #145: /app/workspace is bind-mounted from the host (see
