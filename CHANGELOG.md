@@ -35,6 +35,7 @@ The agent platform migration. This release re-anchors the bundled assistant runt
 
 - The Fox-layer dependency install now runs against a committed lock used as an install constraint, so transitive dependencies can no longer float between builds — restoring reproducible builds after the move to `uv`. (#1028)
 - A small set of advisory exceptions remains in the image vulnerability gate for unrelated, non-runtime packages (pip's vendored `setuptools`, npm's vendored `node-tar`, and Tailscale's Go dependencies). These have no in-repo control point and are tracked for removal when their upstreams ship fixes. (#925)
+- The Linux `.deb` package and the `apt.foxinthebox.io` channel are deferred to v0.8.1. This release ships the container image and the macOS and Windows desktop builds; the `.deb`'s native install path needs the same Python 3.14 / `uv` migration the container received, and lands separately. (#989)
 
 ## [0.7.73] — 2026-12-07
 
