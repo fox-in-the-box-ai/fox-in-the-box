@@ -25,6 +25,42 @@ Skipped sections are OK as long as they're explicitly noted with reason. Empty e
 
 ---
 
+## v0.8.0 — 2026-12-09 (DV — agent platform migration #989: Python 3.11→3.14, pip→uv, hermes-agent v2026.9.21→v0.23.6; [mem0] re-own mem0ai 2.0.18/qdrant-client 1.19.0. BREAKING internal-platform change → minor bump off the v0.7.x line)
+
+Full multi-agent container smoke (4 QA agents: runtime / webUI / memory / Section-F chat) on the real migrated image, per the memory HARD GATE (this cycle DOES change the agent + memory subsystem, unlike the v0.7.73 webui-only re-anchor). Candidate = `ghcr.io/fox-in-the-box-ai/cloud:latest` **`dev-8110522`** (digest `sha256:89f48ed…`), the fixed image after PR #1033. The smoke CAUGHT 4 regressions on the pre-fix image (`dev-a703789`) that CI's stubbed self-test could not — all fixed in #1033 and re-smoked GREEN on `dev-8110522`. Fresh container per run (`--cap-add NET_ADMIN --device /dev/net/tun`, port 8788, named volume); HERMES_HOME=/data/data/hermes. Real paid-provider round-trip remains a documented-skip (no key; precedent v0.7.60–73).
+
+- [x] 1. Boot + `/health` + runtime identity (LIVE) — fresh container boots `/health` 200 `{"status":"ok"}` in ~14–20s; HEALTHCHECK healthy; Python **3.14.10** on Debian 13; venv `/app/hermes-agent/.venv` resolves ruamel/httpx/protobuf/mem0ai/qdrant/supervisor/posthog; pins **posthog 8.15.1 / mem0ai 2.0.18 / qdrant-client 1.19.0**. supervisord all core RUNNING (embed-server/hermes-gateway/hermes-webui/qdrant/tailscaled/ts-operator-watchdog); llama-server STOPPED (on-demand); mem0-migrate EXITED(0). No boot-brick (PID1 = venv supervisord; 3 venv program PATHs). arm64 libggml flavors (no x86).
+- [x] 2. SOUL persona (LIVE — was BROKEN pre-fix, FIXED #1031/#1033) — `/data/data/hermes/SOUL.md` carries the Fox persona; boot log `[entrypoint] seeded Fox SOUL.md -> /data/data/hermes/SOUL.md`. (Pre-fix: agent IDed as upstream Hermes — dead `docker/SOUL.md` anchor under v0.23.6's in-code seed.)
+- [x] 3. Memory preflight clean boot (LIVE — was BROKEN pre-fix, FIXED #1031/#1033) — 0 `ruamel` tracebacks; `memory: OFF — …finish onboarding…` status line emits (M1/M4 contract restored). Pre-fix: `ModuleNotFoundError: ruamel` every boot (entrypoint bare `python3`).
+- [x] 4. Memory HARD GATE subsystem (LIVE) — mem0 preflight single `memory:` line + state.json seeded; embed-server :8644 real **768-dim** embedding; Qdrant server-mode RUNNING + `:6333/readyz` ok; `/readyz` vector_store + memory components ok with reason; M3 embed-server stop→unreachable→start→recover 768-dim; M6 zero PostHog/telemetry (`MEM0_TELEMETRY=False` in gateway+embed process env). M5 idle-unload wired (`--sleep-idle-seconds 120`); warm-up path proven (~2s).
+- [x] 5. WebUI / overlay / onboarding (LIVE) — `/`→302 `/setup`; wizard structure + OpenRouter `sk-or-` input + skip footer; all 8 extension scripts incl **custom-providers.js injected** (was 7 pre-fix — "Add Custom Provider" UI restored #144/#1033) + fox-in-the-box.css + fonts/avatar (200, sha-matched); `<title>Fox in the box</title>`; #901 non-object body → 400 (not 500) on keep-alive/close/HTTP1.0, >20MB DoS cap preserved; #304 model-picker-filter.js absent; endpoints sweep 200; config.yaml/settings.json paths under /data.
+- [x] 6. Settings persistence across restart (LIVE — was BROKEN pre-fix, FIXED #1034/#1033) — `local_fallback_enabled` + `hostname_prompted` set → written to `/data/state/webui/settings.json` → survive `docker restart`. Allow-list now holds all 9 Fox keys (`_SETTINGS_ALLOWED_KEYS` update + fail-loud boot guard). Pre-fix: v0.52.763's precomputed allow-list silently dropped all 9 Fox keys (regression LIVE in shipped v0.7.73; founder chose RIDE v0.8.0).
+- [x] 7. Local-fallback keyless chat END-TO-END (LIVE — was BROKEN pre-fix, FIXED via #1034 chain) — enable → `local_fallback_enabled` persists → model downloads to 100% (`sha256_verified`) → auto-transitions downloading→warming→**Ready** with NO manual re-enable → llama-server RUNNING → direct `:8643` chat returns real `"PONG!"` from phi4-mini → gateway `get_fallback_endpoint()` returns the `:8643` endpoint (`is_enabled()` True). The full no-provider-key chat path works. Chat engine CLEARED under py3.14.
+- [x] 8. install.sh bash syntax + shellcheck (ubuntu 22.04 + 24.04) — bash -n clean, shellcheck -S error clean.
+- [ ] 9. Real authenticated paid-provider round-trip (OpenRouter/Anthropic/etc.) — documented-skip (no key; precedent v0.7.60–73). Provider plumbing (settings save+persist, gateway config path, model list) verified structurally.
+
+### Founder legs — CANNOT be cleared in-session (human eyes / real hardware / secrets)
+
+- [ ] Real-provider-key chat on `:stable` (OpenRouter) end-to-end — needs a paid key.
+- [ ] Tailscale full lifecycle (Section E) — needs a real tailnet account.
+- [ ] Desktop installers (Section K) — `.deb`/DMG/exe only build at the tag (`release.yml`); real Debian/Ubuntu + macOS + Windows install smoke. **H-DEB OUTSTANDING since v0.7.71.**
+- [ ] Visual branding/wizard sweep in a browser.
+
+Findings:
+
+- 4 regressions caught by this smoke, all FIXED in **PR #1033** (squash `81105227`, Closes #1031/#1034) and re-smoked GREEN on `dev-8110522`: (1) Fox persona dead anchor; (2) entrypoint memory-preflight ruamel crash; (3) custom-providers.js not injected (pre-existing, also v0.7.73); (4) settings persistence for all 9 Fox keys (regression from the v0.52.763 webui re-anchor, LIVE in shipped v0.7.73). Plus 2 CI-era fixes folded earlier: ruamel in the Image self-test (#1026) and the posthog float / Fox-layer lock constraint (#1029/#1028).
+- First Section-F re-smoke pass was a FALSE NEGATIVE (local docker-cache race — tested stale `dev-a703789`); GHCR `:latest` independently confirmed `dev-8110522` with the fixes; digest-pinned re-run PASSED. Not a GHCR/publish problem.
+
+Action items:
+
+- #1035 — local-fallback does not auto-resume after container restart (NEW enhancement surfaced by the #1034 persistence fix; live sessions unaffected). Non-blocking.
+- #1032 — single-source the extension-script list + bats drift assertion + delete the dead committed `supervisord.conf`.
+- #1030 — stale orphaned `tests/integration/test_task03_integration_files.py` (unrun).
+- #925 — re-baseline `.trivyignore` (the 4 accept-until-#989 clusters dropped this release).
+- H-DEB — desktop real-hardware install smoke (founder hardware), carried from v0.7.71.
+
+---
+
 ## v0.7.73 — 2026-12-07 (DV — WebUI overlay re-anchor v0.52.113 → v0.52.763 (Track A PR-1 #1007/#987): static patches re-anchored, 008-routes-colon-split DROPPED (upstream #6722), auth_body_drain RETIRED (upstream check_auth_or_close), 007-ui-js redesigned for @custom:host:port, model-picker-filter.js #304 retired, Bedrock creds redesign #010)
 
 WebUI re-anchor container smoke (**memory hard-gate NOT triggered — webui-only re-anchor**; agent stays v2026.9.21 and the mem0/embed-server/provider-resolution/`/readyz`-memory subsystem is unchanged, so no memory HARD GATE applies per docs/RELEASE_WORKFLOW.md; a real-container webui functional smoke is required before tag). Container/overlay-only release — no desktop code. Agent v2026.9.21 UNCHANGED; webui **v0.52.113 → v0.52.763**. requirements.lock untouched (webui requirements.txt byte-identical between the two tags).
