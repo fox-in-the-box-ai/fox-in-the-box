@@ -43,9 +43,19 @@ ASSERTIONS='
         echo "--- Verify foxinthebox user ---"
         id foxinthebox || { echo "FAIL: foxinthebox user not created"; exit 1; }
 
-        echo "--- Verify uv venv interpreter + supervisor available ---"
-        [ -x /opt/foxinthebox/venv/bin/python ]      || { echo "FAIL: python not found in venv (uv did not provision the venv)"; exit 1; }
+        echo "--- Verify the uv venv works AS the runtime user (catches a /root-trapped interpreter) ---"
         [ -x /opt/foxinthebox/venv/bin/supervisord ] || { echo "FAIL: supervisord not found in venv"; exit 1; }
+        # The gateway/webui run as foxinthebox. Probe the interpreter under THAT
+        # principal (not root): a managed CPython that uv dropped under /root
+        # (0700, untraversable by foxinthebox) fails here instead of silently at
+        # first boot — a root -x check would follow the symlink and pass falsely.
+        # The import also proves the native-extension wheels (protobuf /
+        # pydantic-core / qdrant-client) load under the uv-managed Python 3.14,
+        # which replaces the old protobuf version probe.
+        runuser -u foxinthebox -- env HOME=/opt/foxinthebox MEM0_TELEMETRY=False \
+            /opt/foxinthebox/venv/bin/python -c "import hermes_cli, mem0, qdrant_client, google.protobuf" \
+            && echo "PASS: venv imports load as foxinthebox under managed 3.14" \
+            || { echo "FAIL: venv interpreter/imports not usable as foxinthebox (interpreter may be trapped under /root, or a wheel failed to load)"; exit 1; }
 
         echo "--- Verify embedding model + embed-server wiring (mem0 local embedder) ---"
         [ -f /opt/foxinthebox/embed-model.lock ] || { echo "FAIL: embed-model.lock missing from payload"; exit 1; }

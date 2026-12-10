@@ -35,7 +35,7 @@ mkdir -p \
     "$DATA_DIR/run" \
     "$DATA_DIR/state/webui"
 
-# ── 1b. Seed the Fox persona (SOUL.md) — bare-metal parity with entrypoint.sh ─
+# ── 1b. Fox persona (SOUL.md) seed + hermes-dir ownership — entrypoint parity ─
 # The .deb boots via foxinthebox.service → preflight.sh → supervisord and NEVER
 # through entrypoint.sh, so the container's SOUL seed (entrypoint.sh) does not
 # run here. Port it: seed-if-absent into $HERMES_HOME ($DATA_DIR/data/hermes)
@@ -44,6 +44,14 @@ mkdir -p \
 # template, so planting the Fox SOUL first makes it stick. Never clobbers a
 # user-customized SOUL and is idempotent across restarts.
 # FITB_DISABLE_AGENT_OVERLAY=1 boots vanilla Hermes (§19.4 additive & removable).
+#
+# Ownership first (unconditional, like the container entrypoint): preflight runs
+# as root and mkdir'd $DATA_DIR/data/hermes at service start — AFTER postinst's
+# `chown -R /opt/foxinthebox` — so it is root:root. The gateway runs as
+# foxinthebox and must write there (mem0 state.json, the agent's atomic SOUL
+# rewrite), so hand the tree to foxinthebox before (and regardless of) the seed.
+chown -R foxinthebox:foxinthebox "$DATA_DIR/data/hermes"
+
 if [ "${FITB_DISABLE_AGENT_OVERLAY:-0}" != "1" ]; then
     _fox_soul_src="$APP_DIR/fox-overlay/agent_overlay/SOUL.md"
     _fox_soul_dest="$DATA_DIR/data/hermes/SOUL.md"

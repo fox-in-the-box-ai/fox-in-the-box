@@ -78,6 +78,9 @@ _log "Staging uv $UV_VERSION ($UV_TARBALL_ARCH) into payload..."
 curl -fsSL "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${UV_TARBALL}" \
     -o "$UV_STAGE/$UV_TARBALL"
 echo "${UV_SHA256}  $UV_STAGE/$UV_TARBALL" | sha256sum -c -
+# Extract only `uv`. The tarball also carries `uvx` (the ephemeral tool runner),
+# which the install path never calls, so it is intentionally not staged into the
+# .deb; the container COPYs both because they ride the base uv image together.
 tar -xzf "$UV_STAGE/$UV_TARBALL" -C "$UV_STAGE" \
     "uv-${UV_TARBALL_ARCH}-unknown-linux-gnu/uv"
 mkdir -p "$APPDIR/bin"

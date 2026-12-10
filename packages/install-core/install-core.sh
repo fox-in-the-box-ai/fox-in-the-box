@@ -440,8 +440,13 @@ _pip_install_bare_metal() {
     if found_py="$("$uv_bin" python find 3.14 2>/dev/null)" && [ -n "$found_py" ]; then
         _log "uv will bind Python 3.14 interpreter: $found_py"
     else
-        case "${UV_PYTHON_DOWNLOADS:-automatic}" in
-            never|manual|0|false|off)
+        # Normalise the operator-supplied value (trim + lowercase) before the
+        # match; uv treats never|manual (and the 0|false boolean forms) as
+        # "do not auto-download".
+        local uv_downloads
+        uv_downloads="$(printf '%s' "${UV_PYTHON_DOWNLOADS:-automatic}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+        case "$uv_downloads" in
+            never|manual|0|false)
                 _die "no Python 3.14 interpreter is available and uv-managed downloads are disabled (UV_PYTHON_DOWNLOADS=${UV_PYTHON_DOWNLOADS:-}). hermes-agent v0.23.6 requires Python >= 3.14 (#1039). Allow uv to manage interpreters (unset UV_PYTHON_DOWNLOADS or set it to 'automatic'), or install Python 3.14, then re-run."
                 ;;
             *)
@@ -454,13 +459,37 @@ _pip_install_bare_metal() {
     #   UV_PROJECT_ENVIRONMENT → build the venv at $app/venv, not uv's default
     #     .venv beside the project, so the systemd unit / supervisord.conf path
     #     stays put.
+    #   UV_PYTHON_INSTALL_DIR  → keep the uv-managed CPython INSIDE the app tree.
+    #     postinst runs as root; uv's default install dir is root's XDG data home
+    #     (/root/.local/share/uv/python), which the foxinthebox runtime user
+    #     cannot traverse (/root is 0700) — the venv's bin/python would symlink
+    #     into /root and every supervisord program (user=foxinthebox) would be
+    #     denied exec on first boot. $app/python is covered by postinst's
+    #     `chown -R foxinthebox:foxinthebox /opt/foxinthebox`, which runs AFTER
+    #     install-core (the same chain that already owns $app/venv).
     #   UV_NO_CACHE=1          → the pip path's --no-cache-dir (a .deb postinst
     #     has no persistent uv cache worth keeping).
     #   UV_COMPILE_BYTECODE=1  → precompile .pyc into the venv for first-boot
     #     parity with Wave 2B (keeps cold boot off the 45s/90s startup gate).
     export UV_PROJECT_ENVIRONMENT="$venv"
+    export UV_PYTHON_INSTALL_DIR="$app/python"
     export UV_NO_CACHE=1
     export UV_COMPILE_BYTECODE=1
+
+    # Upgrade from a pre-#1039 .deb left a python3.11 pip venv at $venv. uv would
+    # otherwise have to recreate it on the interpreter mismatch; do it explicitly
+    # so the new venv binds the managed 3.14 under $app/python and never reuses a
+    # stale 3.11 (or a bin/python symlinked into the old interpreter). Fresh
+    # installs (no $venv) and idempotent re-runs (already 3.14) skip the removal.
+    if [ -d "$venv" ]; then
+        if [ -x "$venv/bin/python" ] && \
+           "$venv/bin/python" -c 'import sys; sys.exit(0 if sys.version_info[:2] == (3, 14) else 1)' 2>/dev/null; then
+            : # existing 3.14 venv — uv sync reuses it in place
+        else
+            _log "Removing stale pre-3.14 venv at $venv (upgrade from a pip-based install)..."
+            rm -rf "$venv"
+        fi
+    fi
 
     # 1) Agent closure from ITS OWN lock. --frozen ALWAYS (the lock's
     # exclude-newer is relative; any resolving op would float pins by build
@@ -475,7 +504,10 @@ _pip_install_bare_metal() {
     # (non-frozen) install against it, so adding webui/overlay/supervisor/memory
     # can never DOWNGRADE a pin the agent lock chose: a conflict fails loudly
     # instead of silently mutating the agent closure. Mirrors _pip_install_docker.
-    local agent_constraint="/tmp/fitb-agent-venv.constraint"
+    # mktemp, not a fixed /tmp path: install-core runs as root on a user's
+    # machine, so a predictable name would be a symlink-swap target (CWE-59).
+    local agent_constraint
+    agent_constraint="$(mktemp)"
     "$uv_bin" pip freeze --python "$agent_py" --exclude-editable > "$agent_constraint"
 
     # Also pin the non-frozen Fox layer against the committed lock when postinst
@@ -521,6 +553,8 @@ _pip_install_bare_metal() {
     "$uv_bin" pip install --python "$agent_py" --constraint "$agent_constraint" \
         "${extra_constraint[@]}" \
         mem0ai==2.0.18 qdrant-client==1.19.0
+
+    rm -f "$agent_constraint"
 }
 
 # ── 10. supervisord.conf (generated — paths substituted) ──────────────────────
