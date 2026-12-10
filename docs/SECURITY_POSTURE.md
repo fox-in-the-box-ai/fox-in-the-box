@@ -55,7 +55,7 @@ These are long-standing CVEs in Debian system packages (glibc, tar, perl, iptabl
 `apt-get upgrade -y` at build time, so every fix Debian _has_ shipped enters
 the image on the next build — this class is only the remainder with no fix
 published)
-The container base image (`python:3.11-slim`, Debian trixie) includes system packages at their latest Debian patch level. When CVEs are reported against these packages before Debian releases a fix, the alerts appear and remain open until Debian ships the patch. These auto-close on the next container rebuild after the Debian fix lands.
+The container base image (`python:3.14-slim`, Debian trixie) includes system packages at their latest Debian patch level. When CVEs are reported against these packages before Debian releases a fix, the alerts appear and remain open until Debian ships the patch. These auto-close on the next container rebuild after the Debian fix lands.
 
 **System npm bundled dependencies:**
 Node.js LTS bundles npm, which bundles its own transitive dependencies (undici, tar, etc.). These can't be independently overridden — they close when the next Node.js LTS release includes a newer npm.
