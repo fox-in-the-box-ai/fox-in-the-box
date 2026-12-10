@@ -121,8 +121,10 @@ jobs:
   # so a vulnerable image can never be promoted.
   #   - ignore-unfixed: true is load-bearing — without it the ~104 unfixed
   #     Debian CVEs (no vendor patch) would red every release.
-  #   - .trivyignore carries the curated accepted-until-upstream set (fixable
-  #     findings with no in-repo control point), each with a justification.
+  #   - .trivyignore.yaml carries the curated accepted-until-upstream set
+  #     (fixable findings with no in-repo control point), each with a
+  #     justification. It is YAML-format and passed alone — trivy-action rejects
+  #     a mixed plain+YAML ignore set.
   trivy-release-gate:
     name: Trivy release gate (fixable CRITICAL/HIGH)
     needs: [wait-for-container]
@@ -131,7 +133,7 @@ jobs:
       contents: read
       packages: read
     steps:
-      - name: Checkout (for .trivyignore)
+      - name: Checkout (for .trivyignore.yaml)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Log in to GHCR
@@ -158,7 +160,10 @@ jobs:
           format: table
           severity: CRITICAL,HIGH
           ignore-unfixed: true
-          trivyignores: .trivyignore
+          # Single YAML ignorefile (#925): trivy-action rejects a mixed
+          # plain+YAML set ("Cannot mix YAML and plain trivy ignore files"), so
+          # every suppression lives in .trivyignore.yaml.
+          trivyignores: .trivyignore.yaml
           exit-code: 1
 
   # ── Producer contract-assert gate (#993) ───────────────────────────────────

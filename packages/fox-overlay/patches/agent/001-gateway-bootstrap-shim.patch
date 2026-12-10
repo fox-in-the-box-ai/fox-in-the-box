@@ -1,34 +1,24 @@
 diff --git a/gateway/run_startup.py b/gateway/run_startup.py
+index de89cea938..61575530d6 100644
 --- a/gateway/run_startup.py
 +++ b/gateway/run_startup.py
-@@ -1188,6 +1188,31 @@ class GatewayStartupMixin:
+@@ -1188,6 +1188,20 @@ class GatewayStartupMixin:
          with _log_suppressed(logging.WARNING, "plugin re-wire subscription failed", exc_info=True):
              from hermes_cli.plugins import get_plugin_manager
              self._subscribe_plugin_rewire(get_plugin_manager())
 +        # === FITB ===
-+        # Trigger fox-overlay's agent plugins so the monkey-patches actually
-+        # fire at gateway boot. Upstream's PluginManager (which discovers
-+        # hermes_agent.plugins entry-points) is invoked only from `hermes` CLI
-+        # commands, not from this gateway startup path; this shim restores the
-+        # Phase 3 behavior on virgin upstream content.
-+        #
-+        # Set FITB_DISABLE_AGENT_OVERLAY=1 to disable in production without
-+        # rebuilding the image.
-+        if os.environ.get("FITB_DISABLE_AGENT_OVERLAY", "").lower() not in ("1", "true", "yes"):
-+            try:
-+                from fox_overlay.agent_plugins import register as _fitb_register
-+                _fitb_register(None)
-+            except ImportError:
-+                logger.debug(
-+                    "fox-overlay not installed; skipping agent-plugin bootstrap"
-+                )
-+            except Exception:
-+                logger.warning(
-+                    "fox-overlay agent-plugin bootstrap failed; gateway will "
-+                    "boot without Fox monkey-patches (auxiliary.default "
-+                    "fallback, cron failure diagnostics, Bedrock IMDS gate)",
-+                    exc_info=True,
-+                )
++        # Fire fox-overlay's agent monkey-patches at gateway boot. Upstream's
++        # PluginManager (which discovers hermes_agent.plugins entry-points) runs
++        # only from `hermes` CLI commands, not from this gateway startup path;
++        # this shim restores the Phase 3 behavior on virgin upstream content.
++        # The fail-loud policy -- refuse boot on overlay drift, honour
++        # FITB_DISABLE_AGENT_OVERLAY -- lives in bootstrap_for_gateway().
++        try:
++            from fox_overlay.agent_plugins import bootstrap_for_gateway
++        except ImportError:
++            logger.debug("fox-overlay not installed; skipping agent-plugin bootstrap")
++        else:
++            bootstrap_for_gateway()
 +        # === /FITB ===
          self.hooks.discover_and_load()
          # Recover background processes from checkpoint (crash recovery). ``_checkpoint_path`` is
