@@ -14,8 +14,7 @@ pass when the fork is absent), and readyz deliberately does NOT import the
 plugin.  Parsing the source text sidesteps both.
 
 The supervisord cross-check mirrors test_supervisord_carrier.py: the
-authoritative config is the heredoc in install-core.sh, and
-packages/integration/supervisord.conf is a reference copy kept in sync.
+authoritative config is the heredoc in install-core.sh.
 """
 
 import re
@@ -40,7 +39,6 @@ PLUGIN_PATH = (
     / "__init__.py"
 )
 INSTALL_CORE_PATH = REPO_ROOT / "packages" / "install-core" / "install-core.sh"
-REFERENCE_CONF_PATH = REPO_ROOT / "packages" / "integration" / "supervisord.conf"
 
 _EXPECTED_HOST = "127.0.0.1"
 _EXPECTED_PORT = 8644
@@ -113,15 +111,4 @@ def test_heredoc_embed_server_port_matches_default():
         f"install-core.sh embed-server binds --port {port}, but the plugin/"
         f"readyz default probes {_EXPECTED_PORT} — a port move must land on "
         "every site at once (#873)"
-    )
-
-
-def test_reference_conf_embed_server_port_matches_default():
-    port = _embed_server_port(
-        REFERENCE_CONF_PATH.read_text(), "reference supervisord.conf"
-    )
-    assert port == _EXPECTED_PORT, (
-        f"reference supervisord.conf embed-server binds --port {port}, but the "
-        f"plugin/readyz default probes {_EXPECTED_PORT} — a port move must land "
-        "on every site at once (#873)"
     )

@@ -512,6 +512,13 @@ _write_supervisord_conf() {
     # gateway picks it up from run-with-env.sh sourcing hermes.env. Inheritance
     # never routes the value through a config grammar, so any value is safe.
 
+    # The webui extension-script list is single-sourced here so the docker and
+    # bare-metal generated confs can never drift from each other. It must stay in
+    # lockstep with the Dockerfile's HERMES_WEBUI_EXTENSION_SCRIPT_URLS ENV and the
+    # shipped webui_static/*.js set — the tests/container drift assertion enforces
+    # that all three agree.
+    local _fox_ext_scripts="/extensions/onboarding-preview.js,/extensions/fox-overlay.js,/extensions/hostname-prompt.js,/extensions/fallback-polish.js,/extensions/stream-error-retry.js,/extensions/chat-model-preselect.js,/extensions/approval-explain.js,/extensions/custom-providers.js"
+
     cat > "$conf_path" << SUPERVISORD_EOF
 [supervisord]
 nodaemon=true
@@ -663,7 +670,7 @@ stdout_logfile_maxbytes=10MB
 stdout_logfile_backups=3
 stderr_logfile_maxbytes=10MB
 stderr_logfile_backups=3
-environment=HOME="${app}",PYTHONPATH="${data}/apps/hermes-webui",HERMES_WEBUI_HOST="0.0.0.0",HERMES_WEBUI_AGENT_DIR="${data}/apps/hermes-agent",HERMES_WEBUI_STATE_DIR="${data}/state/webui",HERMES_HOME="${data}/data/hermes",ONBOARDING_PATH="${data}/config/onboarding.json",PATH="${venv_bin}:/usr/local/bin:/usr/bin:/bin",HERMES_ENV_PATH="${data}/config/hermes.env",SUPERVISORD_CONF="${conf_path}",HERMES_WEBUI_EXTENSION_DIR="${app}/fox-overlay/webui_static",HERMES_WEBUI_EXTENSION_SCRIPT_URLS="/extensions/onboarding-preview.js,/extensions/fox-overlay.js,/extensions/hostname-prompt.js,/extensions/fallback-polish.js,/extensions/stream-error-retry.js,/extensions/chat-model-preselect.js,/extensions/approval-explain.js,/extensions/custom-providers.js",HERMES_WEBUI_EXTENSION_STYLESHEET_URLS="/extensions/fox-in-the-box.css",MEM0_TELEMETRY="False"
+environment=HOME="${app}",PYTHONPATH="${data}/apps/hermes-webui",HERMES_WEBUI_HOST="0.0.0.0",HERMES_WEBUI_AGENT_DIR="${data}/apps/hermes-agent",HERMES_WEBUI_STATE_DIR="${data}/state/webui",HERMES_HOME="${data}/data/hermes",ONBOARDING_PATH="${data}/config/onboarding.json",PATH="${venv_bin}:/usr/local/bin:/usr/bin:/bin",HERMES_ENV_PATH="${data}/config/hermes.env",SUPERVISORD_CONF="${conf_path}",HERMES_WEBUI_EXTENSION_DIR="${app}/fox-overlay/webui_static",HERMES_WEBUI_EXTENSION_SCRIPT_URLS="${_fox_ext_scripts}",HERMES_WEBUI_EXTENSION_STYLESHEET_URLS="/extensions/fox-in-the-box.css",MEM0_TELEMETRY="False"
 priority=40
 
 ; ── llama-server (local AI fallback — autostart=false) ───────────────────────

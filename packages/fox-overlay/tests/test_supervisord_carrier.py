@@ -2,8 +2,7 @@
 
 The authoritative supervisord config is the heredoc in
 packages/install-core/install-core.sh:_write_supervisord_conf (both install
-contexts generate their running conf from it); packages/integration/
-supervisord.conf is a reference copy kept in sync. These tests assert:
+contexts generate their running conf from it). These tests assert:
 
 * the heredoc carries the [program:embed-server] block, keyed on the lock's
   ${EMBED_MODEL_FILENAME} variable (never a literal filename), with the
@@ -12,11 +11,10 @@ supervisord.conf is a reference copy kept in sync. These tests assert:
   model download must leave a stopped unit, not a FATAL retry loop;
 * MEM0_TELEMETRY="False" is set on both the gateway and webui environment=
   lines;
-* the reference copy mirrors the block and the telemetry entries;
-* both the heredoc and the reference copy carry the [supervisord] baseline
-  MEM0_OSS_QDRANT_URL (issue #803 — a single shared surface, never per-program)
-  and the one-shot [program:mem0-migrate] unit (autorestart=false, startsecs=0,
-  priority=22) that runs the embedded → server migration.
+* the heredoc carries the [supervisord] baseline MEM0_OSS_QDRANT_URL (issue
+  #803 — a single shared surface, never per-program) and the one-shot
+  [program:mem0-migrate] unit (autorestart=false, startsecs=0, priority=22)
+  that runs the embedded → server migration.
 """
 
 import re
@@ -24,7 +22,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 INSTALL_CORE_PATH = REPO_ROOT / "packages" / "install-core" / "install-core.sh"
-REFERENCE_CONF_PATH = REPO_ROOT / "packages" / "integration" / "supervisord.conf"
 
 
 def _heredoc():
@@ -96,35 +93,6 @@ def test_heredoc_gateway_and_webui_have_telemetry_off():
         assert env_line, f"{program} environment= line missing"
         assert 'MEM0_TELEMETRY="False"' in env_line.group(1), (
             f'{program} environment= must carry MEM0_TELEMETRY="False"'
-        )
-
-
-def test_reference_conf_mirrors_embed_server_block():
-    body, command = _embed_server_command(
-        REFERENCE_CONF_PATH.read_text(), "reference supervisord.conf"
-    )
-    assert "--embedding" in command
-    assert "--port 8644" in command
-    assert "-c 8192" in command
-    assert "--sleep-idle-seconds 120" in command
-    assert "--host 127.0.0.1" in command
-    assert "${EMBED_MODEL_FILENAME}" in command, (
-        "reference copy must keep the filename as the lock-derived placeholder "
-        "(no literal GGUF filename outside embed-model.lock)"
-    )
-
-
-def test_reference_conf_mirrors_telemetry_off():
-    text = REFERENCE_CONF_PATH.read_text()
-    for program in ("hermes-gateway", "hermes-webui"):
-        section = re.search(
-            rf"\[program:{program}\]\n(.*?)(?:\n\n|\Z)", text, re.DOTALL
-        )
-        assert section, f"[program:{program}] block missing from reference conf"
-        env_line = re.search(r"^environment=(.+)$", section.group(1), re.MULTILINE)
-        assert env_line, f"{program} environment= line missing in reference conf"
-        assert 'MEM0_TELEMETRY="False"' in env_line.group(1), (
-            f'reference conf {program} environment= must carry MEM0_TELEMETRY="False"'
         )
 
 
@@ -209,27 +177,9 @@ def test_heredoc_supervisord_carries_shared_qdrant_url():
     _assert_supervisord_carries_qdrant_url(_heredoc(), "install-core.sh heredoc")
 
 
-def test_reference_conf_supervisord_carries_shared_qdrant_url():
-    _assert_supervisord_carries_qdrant_url(
-        REFERENCE_CONF_PATH.read_text(), "reference supervisord.conf"
-    )
-
-
 def test_heredoc_has_mem0_migrate_unit():
     _assert_mem0_migrate_unit(_heredoc(), "install-core.sh heredoc")
 
 
-def test_reference_conf_has_mem0_migrate_unit():
-    _assert_mem0_migrate_unit(
-        REFERENCE_CONF_PATH.read_text(), "reference supervisord.conf"
-    )
-
-
 def test_heredoc_no_per_program_qdrant_url():
     _assert_no_per_program_qdrant_url(_heredoc(), "install-core.sh heredoc")
-
-
-def test_reference_conf_no_per_program_qdrant_url():
-    _assert_no_per_program_qdrant_url(
-        REFERENCE_CONF_PATH.read_text(), "reference supervisord.conf"
-    )

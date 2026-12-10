@@ -456,3 +456,18 @@ def test_signature_drift_in_get_available_models_fails_fast(tmp_path, monkeypatc
     for name in list(sys.modules):
         if name == "api" or name.startswith("api."):
             del sys.modules[name]
+
+
+# ── Behavioral check: string keys round-trip (never bool-coerced) ─────────
+
+def test_string_key_round_trips(fresh_config):
+    """Allow-listed string keys (ollama_custom_url, tailscale_login_server)
+    must persist their value byte-for-byte — bool coercion applies only to
+    _SETTINGS_BOOL_KEYS. Only bool keys were exercised before (#1048), so a
+    stray coercion of a string key would have gone unnoticed."""
+    _u, patch_mod = fresh_config
+    patch_mod.apply()
+    result = _u.save_settings({"ollama_custom_url": "http://x",
+                               "tailscale_login_server": "https://hs.example"})
+    assert result.get("ollama_custom_url") == "http://x"
+    assert result.get("tailscale_login_server") == "https://hs.example"
