@@ -1,17 +1,23 @@
-# Trivy path-scoped ignore list (#925).
+# Trivy ignore list — the SINGLE ignorefile for the release gate (#925/#1044).
 #
-# Companion to the flat `.trivyignore`. The flat file carries CVE-ID entries
-# that have no in-repo control point and no reasonable path scope (vendored-in-
-# pip / vendored-in-npm copies, tailscale Go deps). THIS file carries the
-# findings that are TRUE false positives tied to ONE specific file or package —
-# those must be scoped to that path so the suppression can never silently hide
-# the same finding elsewhere in the image.
+# aquasecurity/trivy-action refuses a mixed set of plain + YAML ignorefiles
+# ("Cannot mix YAML and plain trivy ignore files"), so everything lives here in
+# the YAML format and `trivyignores:` passes this file alone.
 #
-# `trivyignores:` in .github/workflows/release.yml passes BOTH files to the
-# release gate. Review each entry on every release; drop it the moment the real
-# fix lands. Paths are matched against Trivy's reported target; confirm them
-# against a live image scan (the #1044 release-dryrun workflow) before relying
-# on this at release time.
+# Policy: only FIXABLE CRITICAL/HIGH findings that cannot be remediated at a
+# real control point in this repo belong here. The gate runs with
+# `ignore-unfixed: true`, so the ~104 unfixed Debian CVEs (no vendor patch) are
+# NOT listed — that flag suppresses them, not this file.
+#
+# Every entry MUST carry: the finding ID, the package + version, WHY it can't be
+# fixed here, and a tracking/expiry note. Review each on every release; drop it
+# the moment the real fix lands. The two TRUE false positives (CVE-2026-53869,
+# gcp-service-account) are path-scoped so the suppression cannot silently hide
+# the same finding elsewhere in the image; the rest have no reasonable path
+# scope (vendored-in-pip / vendored-in-npm copies, tailscale Go deps) and stay
+# global. Paths are matched against Trivy's reported target; confirm them against
+# a live image scan (the #1044 release-dryrun workflow) before relying on this
+# at release time.
 
 vulnerabilities:
   # hermes-agent CVE-2026-53869 — PyPI-source FALSE POSITIVE (#925).
@@ -30,6 +36,89 @@ vulnerabilities:
     statement: >-
       False positive: hermes-agent editable install reports PyPI METADATA
       version 0.0.0; the image ships v0.23.6, above the advisory's fixed 0.16.0.
+
+  # msgpack 1.1.2 (fix 1.2.1) — #897c.
+  # NOT an application dependency: it is pip's own vendored copy at
+  # pip/_vendor/msgpack, bundled with pip and used only by pip's HTTP cache
+  # during package resolution (not on the runtime request path). It is absent
+  # from requirements.lock and cannot be added there — adding it would break the
+  # build-container.yml lock==freeze gate and would not touch pip's vendored copy
+  # anyway. pip 26.2.1 (the latest, installed at Dockerfile:85) still vendors
+  # 1.1.2; there is no pip release yet that vendors >=1.2.1, so there is no
+  # in-repo control point. Accept until a pip release vendors msgpack>=1.2.1,
+  # then drop. Tracking: #897 (workstream c).
+  # ID note: the GitHub Advisory DB has NO CVE alias for this GHSA (confirmed via
+  # `gh api /advisories/GHSA-6v7p-g79w-8964` → cve_id: null), so the GHSA is the
+  # only identifier and is the key Trivy emits from its GitHub-advisory-backed
+  # PyPI source. If a CVE alias is later assigned, or the live release-digest
+  # scan emits a different key, add that ID here too (with this same comment).
+  - id: GHSA-6v7p-g79w-8964
+
+  # setuptools CVE-2025-47273 (70.3.0 -> 78.1.1) — #897c.
+  # v0.8.0 removed the Dockerfile `pip install setuptools>=78.1.1` floor: the
+  # image migrated to python:3.14-slim + uv, and the agent venv is built from the
+  # frozen uv.lock (which owns the floor). There is now NO active setuptools
+  # install in the image at all — neither the uv venv (which carries no pip) nor
+  # the base site-packages holds one (`pip show setuptools` -> not found) — so the
+  # vulnerable PackageIndex download path has no live target. The ONLY remaining
+  # finding is pip's OWN vendored copy: pip 26.2.2 declares `setuptools==70.3.0`
+  # in pip/_vendor/vendor.txt and ships pip/_vendor/bom.cdx.json listing
+  # pkg:pypi/setuptools@70.3.0 — Trivy reads that embedded BOM and reports it with
+  # an empty file path. It is bundled with pip (internal pkg_resources, not the
+  # vulnerable download path), cannot be upgraded independently, and pip 26.2.2 is
+  # the newest release. Deleting the vendored BOM would only blind the scanner, so
+  # this is an accept-until a pip release vendors setuptools>=78.1.1 (or drops
+  # pkg_resources). Tracking: #925.
+  - id: CVE-2025-47273
+
+  # tailscale Go deps — baked into /usr/bin/tailscale + /usr/sbin/tailscaled by
+  # the upstream apt package (#897d). As of 2026-09-24 the latest STABLE tailscale
+  # release is v1.102.4 (the version we install), and its go.mod still pins the
+  # vulnerable versions; even v1.103.0-pre still pins x/crypto v0.54.0 / x/image
+  # v0.41.0. There is no fixed tailscale release to bump to. Rebuild-driven: the
+  # next image rebuild after a fixed tailscale stable ships pulls it automatically
+  # — then drop these. Reachable only when Tailscale is enabled. Tracking: #925.
+  # golang.org/x/crypto v0.54.0 -> fixed v0.55.0 (needs a fixed tailscale release)
+  - id: CVE-2026-56854
+  # golang.org/x/image v0.41.0 -> fixed v0.43.0 (needs a fixed tailscale release)
+  - id: CVE-2026-46602
+  # golang.org/x/image v0.41.0 -> fixed v0.45.0 (needs a fixed tailscale release)
+  - id: CVE-2026-46603
+
+  # node-tar bundled in npm (fix 7.5.24 / 8.0.0) — cluster disclosed 2026-12-08.
+  # NOT an application dependency and NOT remediable at a control point in this
+  # repo: this is the node-tar vendored INSIDE npm itself. The Dockerfile installs
+  # npm@latest (currently 12.2.3) for install-tooling, and npm 12.2.3 bundles
+  # node-tar 7.5.22. There is no npm release yet that bundles tar>=7.5.24, so there
+  # is no in-repo control point — the root package.json "tar": "^7.5.16" is NOT the
+  # image's tar (npm's vendored copy is what Trivy reports as "tar (package.json)").
+  # Reachable only by npm's own package-install path (image build / install
+  # tooling), not the Fox runtime request path (webui/agent). Accept until an npm
+  # release bundles node-tar>=7.5.24, then drop this block. Tracking: #925.
+  - id: CVE-2026-140229
+  - id: CVE-2026-140230
+  - id: CVE-2026-140231
+  - id: CVE-2026-140234
+  - id: CVE-2026-140235
+  - id: CVE-2026-140236
+  - id: CVE-2026-140238
+  - id: CVE-2026-140239
+  - id: CVE-2026-140240
+  - id: CVE-2026-140241
+  - id: CVE-2026-140242
+  - id: CVE-2026-140244
+  - id: CVE-2026-140245
+  - id: CVE-2026-140246
+  - id: CVE-2026-140247
+  - id: CVE-2026-140248
+  - id: CVE-2026-140249
+  - id: CVE-2026-140250
+  - id: CVE-2026-140251
+  - id: CVE-2026-140252
+  # same vendored-in-npm node-tar cluster surfaced by the release gate's fresher
+  # DB (fixed 8.0.0, still vendored by npm 12.2.3); drop at the #925 re-baseline.
+  - id: CVE-2026-140118
+  - id: CVE-2026-140119
 
 secrets:
   # gcp-service-account — Trivy SECRET rule, FALSE POSITIVE (#925).

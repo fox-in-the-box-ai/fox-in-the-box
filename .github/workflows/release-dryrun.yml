@@ -29,7 +29,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Git ref (tag/branch/SHA) being rehearsed — checks out its .trivyignore, contract probe, and .deb build."
+        description: "Git ref (tag/branch/SHA) being rehearsed — checks out its .trivyignore.yaml, contract probe, and .deb build."
         required: true
         type: string
       digest:
@@ -94,7 +94,7 @@ jobs:
       contents: read
       packages: read
     steps:
-      - name: Checkout (for the ignore files)
+      - name: Checkout (for the ignore file)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
@@ -114,7 +114,7 @@ jobs:
           output: trivy-dryrun.txt
           severity: CRITICAL,HIGH
           ignore-unfixed: true
-          trivyignores: .trivyignore,.trivyignore.yaml
+          trivyignores: .trivyignore.yaml
           exit-code: 0
 
       - name: Publish findings to the job summary
@@ -127,7 +127,7 @@ jobs:
             echo "## Trivy release-gate dry-run (report-only)"
             echo ""
             echo "Image: \`ghcr.io/fox-in-the-box-ai/cloud@${DIGEST}\`"
-            echo "Severity CRITICAL,HIGH · ignore-unfixed: true · ignorefiles .trivyignore,.trivyignore.yaml"
+            echo "Severity CRITICAL,HIGH · ignore-unfixed: true · ignorefile .trivyignore.yaml"
             echo ""
             echo '```'
             cat trivy-dryrun.txt 2>/dev/null || echo "(no trivy output captured)"
