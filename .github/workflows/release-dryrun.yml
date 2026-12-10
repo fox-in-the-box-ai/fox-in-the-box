@@ -2,7 +2,7 @@
 #
 # Pre-tag rehearsal of the release gates (#1044). Run this by hand against a
 # candidate ref BEFORE pushing a vX.Y.Z tag, so a Trivy regression, a contract
-# violation, or the #1039 bare-metal .deb issue is caught while it is still
+# violation, or a .deb build regression is caught while it is still
 # cheap to fix — not at tag time when the author has moved on.
 #
 # Dispatch-ONLY. It must never be a push/pull_request trigger: the real release
@@ -11,12 +11,13 @@
 # manual-only.
 #
 # It mirrors release.yml's `trivy-release-gate` and `contract-assert` steps
-# against the SAME candidate index digest, plus a report-only amd64 .deb build:
+# against the SAME candidate index digest, plus a gated amd64 .deb build:
 #   * Trivy — report-only (exit-code: 0); findings land in the job summary.
 #   * contract-assert — fails loud (same as the real gate) so a broken surface
 #     is surfaced; the version pin is relaxed because a dispatch-built candidate
 #     carries a dev version (the real gate pins it at tag time).
-#   * build-deb (amd64) — non-gating (continue-on-error); surfaces #1039 early.
+#   * build-deb (amd64) — gated on ENABLE_DEB, same as the real build-deb; fails
+#     loud so a broken .deb build fails the rehearsal instead of being swallowed.
 #
 # Pass `digest` to scan an already-built candidate (e.g. the :latest main built)
 # with no rebuild. Leave it empty to build a fresh candidate via
@@ -212,14 +213,14 @@ jobs:
         if: always()
         run: docker rm -f contract-fox || true
 
-  # ── .deb build rehearsal (amd64) — NON-GATING (continue-on-error). The real
-  # build-deb is deferred to v0.8.1 (release.yml), blocked on the #1039 bare-
-  # metal pip path (#1037). Running it here surfaces that breakage early without
-  # failing the rehearsal.
+  # ── .deb build rehearsal (amd64) — gated on ENABLE_DEB, same as the real
+  # build-deb in release.yml. The bare-metal install migration (#1039) landed, so
+  # this now genuinely rehearses the gated build: a broken .deb build FAILS the
+  # dry-run instead of being swallowed, catching a regression before tag time.
   build-deb-dryrun:
-    name: Build .deb amd64 (dry-run, non-gating)
+    if: ${{ vars.ENABLE_DEB == 'true' }}
+    name: Build .deb amd64 (dry-run)
     runs-on: ubuntu-22.04
-    continue-on-error: true
     permissions:
       contents: read
     steps:
@@ -242,7 +243,7 @@ jobs:
         run: |
           set -euo pipefail
           {
-            echo "## .deb amd64 build (dry-run, non-gating)"
+            echo "## .deb amd64 build (dry-run)"
             echo ""
-            echo "This job is informational only (#1044): it surfaces the #1039 bare-metal .deb issue early and never blocks the rehearsal. Read the build log above for detail."
+            echo "Gated on ENABLE_DEB and fails loud (#1044): it rehearses the real build-deb so a broken .deb build surfaces before tag time. Read the build log above for detail."
           } >> "$GITHUB_STEP_SUMMARY"
