@@ -7,13 +7,13 @@
 # systemd, so foxinthebox.service cannot run. Full service testing requires a
 # VM or bare-metal machine.
 #
-# Two legs since the mem0 default-on release (design §e/§g.6):
-#   ubuntu:22.04 — python3.11 resolves, so postinst always takes the
-#                  FITB_PIP_CONSTRAINTS (constrained) pip path.
-#   ubuntu:24.04 — python3 is 3.12, so postinst takes the UNCONSTRAINED pip
-#                  path; its transitive resolution (protobuf inside mem0ai's
-#                  <7.0.0,>=5.29.6 range, etc.) is validated here and nowhere
-#                  else. Adds pip check + a protobuf import/version probe.
+# Two base-image legs (ubuntu:22.04 + ubuntu:24.04): since the Python 3.14 + uv
+# migration (#1039), uv owns the interpreter — it provisions a managed CPython
+# 3.14 for the venv regardless of the host Python the base image ships. Both
+# legs therefore exercise the SAME install path and must resolve identically;
+# running both guards against a base-image-specific regression in the uv path.
+# The venv lives at /opt/foxinthebox/venv and has no pip (uv-managed), so the
+# assertions probe venv/bin/python + venv/bin/supervisord, not pip.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -43,7 +43,8 @@ ASSERTIONS='
         echo "--- Verify foxinthebox user ---"
         id foxinthebox || { echo "FAIL: foxinthebox user not created"; exit 1; }
 
-        echo "--- Verify supervisor available ---"
+        echo "--- Verify uv venv interpreter + supervisor available ---"
+        [ -x /opt/foxinthebox/venv/bin/python ]      || { echo "FAIL: python not found in venv (uv did not provision the venv)"; exit 1; }
         [ -x /opt/foxinthebox/venv/bin/supervisord ] || { echo "FAIL: supervisord not found in venv"; exit 1; }
 
         echo "--- Verify embedding model + embed-server wiring (mem0 local embedder) ---"
@@ -78,30 +79,14 @@ ASSERTIONS='
         echo "PASS: package installed, files present, user created"
 '
 
-echo "[test-deb] Installing in ubuntu:22.04 container (constrained pip path)..."
+echo "[test-deb] Installing in ubuntu:22.04 container (uv resolves identically; base Python irrelevant)..."
 docker run --rm \
     -v "$REPO_ROOT/dist:/debs:ro" \
     ubuntu:22.04 bash -c "$ASSERTIONS"
 
-echo "[test-deb] Installing in ubuntu:24.04 container (unconstrained pip path)..."
+echo "[test-deb] Installing in ubuntu:24.04 container (uv resolves identically; base Python irrelevant)..."
 docker run --rm \
     -v "$REPO_ROOT/dist:/debs:ro" \
-    ubuntu:24.04 bash -c "$ASSERTIONS"'
-        echo "--- Unconstrained-path venv sanity (pip check + protobuf probe) ---"
-        /opt/foxinthebox/venv/bin/pip check || { echo "FAIL: pip check reported broken requirements on the unconstrained path"; exit 1; }
-        /opt/foxinthebox/venv/bin/python - <<PYEOF
-import sys
-import google.protobuf as protobuf
-
-major = int(protobuf.__version__.split(".")[0])
-# mem0ai pins protobuf <7.0.0,>=5.29.6 — the unconstrained resolution must
-# land inside that range (the constrained path pins exactly; this leg is the
-# only gate on the free resolution).
-if major not in (5, 6):
-    print(f"FAIL: protobuf {protobuf.__version__} outside mem0ai-compatible range (>=5.29.6,<7)", file=sys.stderr)
-    sys.exit(1)
-print(f"PASS: protobuf {protobuf.__version__} imports and is in range")
-PYEOF
-'
+    ubuntu:24.04 bash -c "$ASSERTIONS"
 
 echo "[test-deb] PASS"
