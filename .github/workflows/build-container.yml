@@ -745,6 +745,17 @@ jobs:
           docker exec selftest-fox \
             /app/hermes-agent/.venv/bin/python3 /app/fox-overlay/tests/image_selftest_phase_a.py
 
+      - name: "IMDS egress floor: web_extract_tool refuses metadata endpoints (#1050)"
+        run: |
+          set -euo pipefail
+          # Agent deps (httpx) live in the uv venv, and tools.web_tools /
+          # utils.url_safety are only importable with the real hermes-agent on
+          # sys.path — this docker-exec step is their only per-PR home. The test
+          # asserts the SSRF metadata floor refuses IMDS endpoints and never
+          # egresses (the floor rejects by address/name, no DNS, no socket).
+          docker exec selftest-fox \
+            /app/hermes-agent/.venv/bin/python3 /app/fox-overlay/tests/image_selftest_imds.py
+
       - name: "Phase B: real memory activation with a stub key"
         run: |
           set -euo pipefail
