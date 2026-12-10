@@ -8,6 +8,11 @@
 # the digest is the real supply-chain pin (the tag is a readable label). Bump
 # UV_VERSION and UV_DIGEST together after verifying the new manifest. Build-time
 # only — uv is never invoked on the boot path.
+#
+# KEEP IN LOCKSTEP with packages/deb/build.sh, which pins the SAME uv release by
+# standalone-tarball sha256 for the .deb payload. Bump UV_VERSION here and the
+# tarball hashes there together so the container and .deb install paths can't
+# drift.
 ARG UV_VERSION=0.12.3
 ARG UV_DIGEST=sha256:2d890623d310b57771ce840f0da5eed5fc6d657da05ffaa45d82797b53fa3abc
 FROM ghcr.io/astral-sh/uv:${UV_VERSION}@${UV_DIGEST} AS uvbin

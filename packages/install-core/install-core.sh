@@ -26,8 +26,9 @@
 #                        layer (webui/overlay/supervisor + mem0ai/qdrant-client) so
 #                        transitive deps (e.g. mem0's posthog) pin to the locked value
 #                        for reproducible rebuilds. The agent cohort stays frozen via its
-#                        own uv.lock (uv sync --frozen) and does not read this. Bare-metal
-#                        leaves it unset, so the constraint is a no-op there.
+#                        own uv.lock (uv sync --frozen) and does not read this. The .deb
+#                        postinst now sets it to /opt/foxinthebox/requirements.lock too,
+#                        so bare-metal pins the same Fox layer the same way Docker does.
 
 set -euo pipefail
 
@@ -310,19 +311,20 @@ _apply_removals() {
 }
 
 # ── 9. Python install ─────────────────────────────────────────────────────────
-# Two deliberately divergent contexts (P6 convergence tracked under #989):
-#   • docker      → uv builds the venv at /app/hermes-agent/.venv from the
-#                   agent's OWN uv.lock. uv is MANDATORY, not a preference: the
-#                   agent at v0.23.6 pins core deps behind [tool.uv]
-#                   override-dependencies (Pillow 13.0.0, cryptography 50.0.2,
-#                   pynacl>=1.6) that pip cannot read — a pip install silently
-#                   re-admits vulnerable Pillow 12.3.0 + pynacl 1.5.0.
-#   • bare-metal  → stays on pip (a .deb has no clean rollback; migrating it to
-#                   uv is a follow-up GATED behind the container ship). This path
-#                   still targets python3.11 and therefore does NOT yet resolve
-#                   the v0.23.6 dep set (gated >=3.14) — knowingly deferred.
-# Because the two paths now diverge (uv venv vs pip venv), a future edit touching
-# one branch MUST consciously touch the other.
+# Both contexts install with uv (bare-metal converged onto uv in #1039). uv is
+# MANDATORY, not a preference: the agent at v0.23.6 pins core deps behind
+# [tool.uv] override-dependencies (Pillow 13.0.0, cryptography 50.0.2,
+# pynacl>=1.6) that pip cannot read — a pip install silently re-admits
+# vulnerable Pillow 12.3.0 + pynacl 1.5.0. Both run `uv sync --frozen` on the
+# agent's OWN uv.lock + a Fox-owned `uv pip install` for the webui/overlay/
+# supervisor and mem0ai/qdrant-client cohort. The two paths differ ONLY in:
+#   • venv location — docker /app/hermes-agent/.venv vs bare-metal $app/venv
+#     (bare-metal keeps $app/venv so the systemd unit, _write_supervisord_conf,
+#     and the bats suites don't move);
+#   • interpreter source — docker binds the base image's python:3.14-slim;
+#     bare-metal has no python3.14 apt package, so uv provisions a managed
+#     CPython 3.14 (the uv binary ships in the .deb payload at $app/bin/uv).
+# A future edit touching one branch MUST consciously touch the other.
 _pip_install() {
     if [ "$FITB_CONTEXT" = "docker" ]; then
         _pip_install_docker
@@ -411,54 +413,148 @@ _pip_install_docker() {
         mem0ai==2.0.18 qdrant-client==1.19.0
 }
 
-# Bare-metal / .deb: pip-built venv (P6 follow-up — kept unchanged except the
-# deleted [mem0] extra and the matching explicit memory-cohort install).
+# Bare-metal / .deb: uv-provisioned venv at $FITB_APP_DIR/venv (NOT the
+# container's hermes-agent/.venv — bare-metal keeps the venv where the systemd
+# unit, _write_supervisord_conf, and the bats suites already expect it). Mirrors
+# _pip_install_docker: the agent cohort from its own frozen uv.lock, then the
+# Fox-owned webui/overlay/supervisor + mem0ai/qdrant-client layer constrained
+# against the agent freeze. uv owns the Python 3.14 interpreter (#1039).
 _pip_install_bare_metal() {
-    local pip_cmd
-    local constraints_flag=()
+    local app="$FITB_APP_DIR"
+    local venv="$app/venv"
+    local agent_py="$venv/bin/python"
 
-    # Create an isolated venv so Fox doesn't pollute system Python
-    local venv="$FITB_APP_DIR/venv"
-    if [ ! -f "$venv/bin/pip" ]; then
-        local py_bin
-        py_bin="$(command -v python3.11 || command -v python3)"
-        _log "Creating Python venv at $venv (using $py_bin)..."
-        "$py_bin" -m venv "$venv"
+    # Prefer the uv binary bundled in the .deb payload (packages/deb/build.sh
+    # stages it at $app/bin/uv); fall back to one on PATH for non-.deb callers.
+    local uv_bin="$app/bin/uv"
+    [ -x "$uv_bin" ] || uv_bin="$(command -v uv || true)"
+
+    # I-3 (#1039): fail loud instead of letting uv emit an opaque resolver error.
+    [ -n "$uv_bin" ] && [ -x "$uv_bin" ] || _die "uv not found (looked for $app/bin/uv and \$PATH). The bare-metal install provisions the venv with uv now (Python 3.14 migration, #1039); reinstall the .deb so the bundled uv is present, or install uv on PATH."
+
+    # Resolve the interpreter uv will bind. hermes-agent v0.23.6 gates on
+    # Python >= 3.14 (#1039). If no 3.14 is installed AND uv-managed downloads
+    # are disabled, `uv sync` would fail with an unreadable ResolutionImpossible —
+    # turn that into a legible, ticketed error here.
+    local found_py=""
+    if found_py="$("$uv_bin" python find 3.14 2>/dev/null)" && [ -n "$found_py" ]; then
+        _log "uv will bind Python 3.14 interpreter: $found_py"
+    else
+        # Normalise the operator-supplied value (trim + lowercase) before the
+        # match; uv treats never|manual (and the 0|false boolean forms) as
+        # "do not auto-download".
+        local uv_downloads
+        uv_downloads="$(printf '%s' "${UV_PYTHON_DOWNLOADS:-automatic}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+        case "$uv_downloads" in
+            never|manual|0|false)
+                _die "no Python 3.14 interpreter is available and uv-managed downloads are disabled (UV_PYTHON_DOWNLOADS=${UV_PYTHON_DOWNLOADS:-}). hermes-agent v0.23.6 requires Python >= 3.14 (#1039). Allow uv to manage interpreters (unset UV_PYTHON_DOWNLOADS or set it to 'automatic'), or install Python 3.14, then re-run."
+                ;;
+            *)
+                _log "no system Python 3.14 found — uv will fetch a managed CPython 3.14 (#1039)"
+                ;;
+        esac
     fi
-    pip_cmd="$venv/bin/pip"
 
+    # Bare-metal analogues of the docker path's build env:
+    #   UV_PROJECT_ENVIRONMENT → build the venv at $app/venv, not uv's default
+    #     .venv beside the project, so the systemd unit / supervisord.conf path
+    #     stays put.
+    #   UV_PYTHON_INSTALL_DIR  → keep the uv-managed CPython INSIDE the app tree.
+    #     postinst runs as root; uv's default install dir is root's XDG data home
+    #     (/root/.local/share/uv/python), which the foxinthebox runtime user
+    #     cannot traverse (/root is 0700) — the venv's bin/python would symlink
+    #     into /root and every supervisord program (user=foxinthebox) would be
+    #     denied exec on first boot. $app/python is covered by postinst's
+    #     `chown -R foxinthebox:foxinthebox /opt/foxinthebox`, which runs AFTER
+    #     install-core (the same chain that already owns $app/venv).
+    #   UV_NO_CACHE=1          → the pip path's --no-cache-dir (a .deb postinst
+    #     has no persistent uv cache worth keeping).
+    #   UV_COMPILE_BYTECODE=1  → precompile .pyc into the venv for first-boot
+    #     parity with Wave 2B (keeps cold boot off the 45s/90s startup gate).
+    export UV_PROJECT_ENVIRONMENT="$venv"
+    export UV_PYTHON_INSTALL_DIR="$app/python"
+    export UV_NO_CACHE=1
+    export UV_COMPILE_BYTECODE=1
+
+    # Upgrade from a pre-#1039 .deb left a python3.11 pip venv at $venv. uv would
+    # otherwise have to recreate it on the interpreter mismatch; do it explicitly
+    # so the new venv binds the managed 3.14 under $app/python and never reuses a
+    # stale 3.11 (or a bin/python symlinked into the old interpreter). Fresh
+    # installs (no $venv) and idempotent re-runs (already 3.14) skip the removal.
+    if [ -d "$venv" ]; then
+        if [ -x "$venv/bin/python" ] && \
+           "$venv/bin/python" -c 'import sys; sys.exit(0 if sys.version_info[:2] == (3, 14) else 1)' 2>/dev/null; then
+            : # existing 3.14 venv — uv sync reuses it in place
+        else
+            _log "Removing stale pre-3.14 venv at $venv (upgrade from a pip-based install)..."
+            rm -rf "$venv"
+        fi
+    fi
+
+    # 1) Agent closure from ITS OWN lock. --frozen ALWAYS (the lock's
+    # exclude-newer is relative; any resolving op would float pins by build
+    # date). --python 3.14 so uv binds (or downloads) a 3.14 interpreter.
+    _log "Installing hermes-agent[anthropic,bedrock,google] via uv sync --frozen..."
+    "$uv_bin" sync --frozen --no-dev \
+        --python 3.14 \
+        --project "$app/hermes-agent" \
+        --extra anthropic --extra bedrock --extra google
+
+    # Freeze the agent cohort right after sync and CONSTRAIN every subsequent
+    # (non-frozen) install against it, so adding webui/overlay/supervisor/memory
+    # can never DOWNGRADE a pin the agent lock chose: a conflict fails loudly
+    # instead of silently mutating the agent closure. Mirrors _pip_install_docker.
+    # mktemp, not a fixed /tmp path: install-core runs as root on a user's
+    # machine, so a predictable name would be a symlink-swap target (CWE-59).
+    local agent_constraint
+    agent_constraint="$(mktemp)"
+    "$uv_bin" pip freeze --python "$agent_py" --exclude-editable > "$agent_constraint"
+
+    # Also pin the non-frozen Fox layer against the committed lock when postinst
+    # passes FITB_PIP_CONSTRAINTS (→ /opt/foxinthebox/requirements.lock), matching
+    # the docker RUN. uv accepts repeated --constraint flags, so this stacks on
+    # the agent freeze. Guarded on set+exists so a non-.deb caller is a no-op.
+    local extra_constraint=()
     if [ -n "${FITB_PIP_CONSTRAINTS:-}" ] && [ -f "$FITB_PIP_CONSTRAINTS" ]; then
-        constraints_flag=(-c "$FITB_PIP_CONSTRAINTS")
-        _log "Using pip constraints: $FITB_PIP_CONSTRAINTS"
+        extra_constraint=(--constraint "$FITB_PIP_CONSTRAINTS")
+        _log "Pinning Fox layer against committed lock: $FITB_PIP_CONSTRAINTS"
     fi
 
-    # The agent [mem0] extra is deleted upstream at v0.23.6; mem0ai/qdrant-client
-    # are installed explicitly below (mirroring the docker memory cohort).
-    _log "Installing hermes-agent[anthropic,bedrock,google]..."
-    "$pip_cmd" install -e "$FITB_APP_DIR/hermes-agent[anthropic,bedrock,google]" \
-        "${constraints_flag[@]}" --quiet --no-cache-dir
-
-    _log "Installing hermes-webui..."
-    if [ -f "$FITB_APP_DIR/hermes-webui/requirements.txt" ]; then
-        "$pip_cmd" install -r "$FITB_APP_DIR/hermes-webui/requirements.txt" \
-            "${constraints_flag[@]}" --quiet --no-cache-dir
-    elif [ -f "$FITB_APP_DIR/hermes-webui/setup.py" ] || \
-         grep -q '^\[build-system\]' "$FITB_APP_DIR/hermes-webui/pyproject.toml" 2>/dev/null; then
-        "$pip_cmd" install -e "$FITB_APP_DIR/hermes-webui" \
-            "${constraints_flag[@]}" --quiet --no-cache-dir
+    # 2) Fox-owned additions into the SAME venv (installed with uv pip install so
+    # there is no resolver drift away from the agent lock's pins).
+    _log "Installing hermes-webui into the agent venv..."
+    if [ -f "$app/hermes-webui/requirements.txt" ]; then
+        "$uv_bin" pip install --python "$agent_py" --constraint "$agent_constraint" \
+            "${extra_constraint[@]}" \
+            -r "$app/hermes-webui/requirements.txt"
+    elif [ -f "$app/hermes-webui/setup.py" ] || \
+         grep -q '^\[build-system\]' "$app/hermes-webui/pyproject.toml" 2>/dev/null; then
+        "$uv_bin" pip install --python "$agent_py" --constraint "$agent_constraint" \
+            "${extra_constraint[@]}" \
+            -e "$app/hermes-webui"
     else
         _die "hermes-webui has no requirements.txt, setup.py, or installable pyproject.toml"
     fi
 
-    _log "Installing fox-overlay..."
-    "$pip_cmd" install -e "$FITB_OVERLAY_DIR" "${constraints_flag[@]}" --quiet --no-cache-dir
+    _log "Installing fox-overlay into the agent venv..."
+    "$uv_bin" pip install --python "$agent_py" --constraint "$agent_constraint" \
+        "${extra_constraint[@]}" \
+        -e "$FITB_OVERLAY_DIR"
 
-    _log "Installing memory cohort (mem0ai + qdrant-client)..."
-    "$pip_cmd" install mem0ai==2.0.18 qdrant-client==1.19.0 \
-        "${constraints_flag[@]}" --quiet --no-cache-dir
+    _log "Installing supervisor into the agent venv..."
+    "$uv_bin" pip install --python "$agent_py" --constraint "$agent_constraint" \
+        "${extra_constraint[@]}" supervisor
 
-    _log "Installing supervisor..."
-    "$pip_cmd" install supervisor "${constraints_flag[@]}" --quiet --no-cache-dir
+    # 3) Memory cohort — re-owned as first-class Fox pins because upstream DELETED
+    # the agent [mem0] extra. mem0ai 2.0.18 closes GHSA-5324-3w58-qpp2 (cross-
+    # tenant memory leak). The qdrant-client PIP pin (1.19.0) is deliberately
+    # independent of the standalone Qdrant SERVER binary (QDRANT_VERSION).
+    _log "Installing memory cohort (mem0ai + qdrant-client) into the agent venv..."
+    "$uv_bin" pip install --python "$agent_py" --constraint "$agent_constraint" \
+        "${extra_constraint[@]}" \
+        mem0ai==2.0.18 qdrant-client==1.19.0
+
+    rm -f "$agent_constraint"
 }
 
 # ── 10. supervisord.conf (generated — paths substituted) ──────────────────────
@@ -483,7 +579,7 @@ _write_supervisord_conf() {
         conf_path="/etc/foxinthebox/supervisord.conf"
         local sock_path="/run/foxinthebox/supervisor.sock"
         local pid_path="/run/foxinthebox/supervisord.pid"
-        # Bare-metal keeps the pip venv at ${app}/venv (P6 — see _pip_install).
+        # Bare-metal keeps the uv venv at ${app}/venv (#1039 — see _pip_install).
         venv_bin="$app/venv/bin"
     fi
 

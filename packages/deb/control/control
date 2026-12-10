@@ -3,9 +3,7 @@ Version: __VERSION__
 Architecture: __ARCH__
 Maintainer: Fox in the Box <support@foxinthebox.io>
 Installed-Size: __SIZE_KB__
-Depends: python3.11 | python3 (>= 3.11),
-         python3.11-venv | python3-venv (>= 3.11),
-         python3-pip,
+Depends: python3,
          git,
          curl,
          ca-certificates,
