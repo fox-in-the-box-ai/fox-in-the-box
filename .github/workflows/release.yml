@@ -41,7 +41,7 @@ jobs:
 
   # ── .deb build (amd64 + arm64, native runners) ───────────────────────────────
   build-deb:
-    if: ${{ !cancelled() && false }}  # DEFERRED to v0.8.1: the .deb postinst runs install-core's bare-metal pip path, which can't resolve the v0.8.0 pins (qdrant-client==1.19.0) on the host Python — the #989 bare-metal migration is not done yet (#1037). Re-enable when it lands.
+    if: ${{ vars.ENABLE_DEB == 'true' }}  # Linux .deb release is gated on the ENABLE_DEB repo variable. The bare-metal install migration (#1039) landed; set ENABLE_DEB=true to publish .deb artifacts once the bare-metal path is validated.
     name: Build .deb (${{ matrix.arch }})
     strategy:
       matrix:
@@ -67,7 +67,7 @@ jobs:
 
   # ── .deb smoke test ───────────────────────────────────────────────────────────
   deb-smoke-test:
-    if: ${{ !cancelled() && false }}  # DEFERRED to v0.8.1: the .deb postinst runs install-core's bare-metal pip path, which can't resolve the v0.8.0 pins (qdrant-client==1.19.0) on the host Python — the #989 bare-metal migration is not done yet (#1037). Re-enable when it lands.
+    if: ${{ vars.ENABLE_DEB == 'true' }}  # Gated on ENABLE_DEB (see build-deb).
     name: .deb smoke test (amd64)
     needs: build-deb
     runs-on: ubuntu-22.04
@@ -85,7 +85,7 @@ jobs:
 
   # ── Publish to apt.foxinthebox.io ─────────────────────────────────────────────
   publish-apt:
-    if: ${{ !cancelled() && false }}  # DEFERRED to v0.8.1: the .deb postinst runs install-core's bare-metal pip path, which can't resolve the v0.8.0 pins (qdrant-client==1.19.0) on the host Python — the #989 bare-metal migration is not done yet (#1037). Re-enable when it lands.
+    if: ${{ vars.ENABLE_DEB == 'true' }}  # Gated on ENABLE_DEB (see build-deb).
     name: Publish to apt.foxinthebox.io
     needs: [build-deb, deb-smoke-test]
     runs-on: ubuntu-22.04
@@ -355,7 +355,15 @@ jobs:
 
   release:
     name: Create GitHub Release
-    needs: [wait-for-electron, promote-container]
+    needs: [wait-for-electron, deb-smoke-test, promote-container]
+    # deb-smoke-test is gated on ENABLE_DEB: with the gate off it SKIPS, and under
+    # default `needs` semantics a skipped dependency would cascade-skip this job.
+    # `!cancelled() && !failure()` keeps the release running when deb-smoke-test is
+    # skipped, while still blocking it on a genuine failure anywhere in the
+    # dependency graph — including a broken .deb build when ENABLE_DEB is on
+    # (failure() is transitive over ancestor jobs, so a build-deb failure reaches
+    # here via deb-smoke-test).
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
 
     permissions:
@@ -427,6 +435,14 @@ jobs:
           name: fox-macos
           path: release-artifacts/macos
 
+      - name: Download .deb artifacts
+        if: ${{ vars.ENABLE_DEB == 'true' }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: deb-*
+          path: release-artifacts/deb
+          merge-multiple: true
+
       - name: Extract release notes from CHANGELOG
         id: changelog
         run: |
@@ -440,18 +456,37 @@ jobs:
           fi
           echo "notes_path=/tmp/release_notes.md" >> "$GITHUB_OUTPUT"
 
+      # Build the release file list dynamically so `fail_on_unmatched_files: true`
+      # stays honest: the .deb glob is appended ONLY when ENABLE_DEB is on. With the
+      # gate off no .deb is downloaded, so omitting the glob avoids a zero-match
+      # failure; with it on, the .deb glob is required and a missing artifact fails
+      # the release loudly.
+      - name: Assemble release file list
+        id: release_files
+        env:
+          ENABLE_DEB: ${{ vars.ENABLE_DEB }}
+        run: |
+          set -euo pipefail
+          {
+            echo "files<<EOF"
+            echo "release-artifacts/windows/*.exe"
+            echo "release-artifacts/windows/latest*.yml"
+            echo "release-artifacts/macos/*.dmg"
+            echo "release-artifacts/macos/*.zip"
+            echo "release-artifacts/macos/latest*.yml"
+            echo "release-artifacts/macos/*.blockmap"
+            if [[ "$ENABLE_DEB" == "true" ]]; then
+              echo "release-artifacts/deb/*.deb"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           tag_name: ${{ steps.tag.outputs.version }}
           body_path: ${{ steps.changelog.outputs.notes_path }}
           fail_on_unmatched_files: true
-          files: |
-            release-artifacts/windows/*.exe
-            release-artifacts/windows/latest*.yml
-            release-artifacts/macos/*.dmg
-            release-artifacts/macos/*.zip
-            release-artifacts/macos/latest*.yml
-            release-artifacts/macos/*.blockmap
+          files: ${{ steps.release_files.outputs.files }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
