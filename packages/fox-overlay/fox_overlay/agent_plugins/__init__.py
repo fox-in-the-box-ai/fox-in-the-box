@@ -95,6 +95,10 @@ def bootstrap_for_gateway() -> None:
         return
     try:
         register(None)
+        # Success marker: the gateway shim fired register() at real boot. The
+        # image-selftest greps the gateway log for this line — a docker-exec
+        # import can't observe the gateway's in-process patch state.
+        _log.info("fox agent-plugin bootstrap applied")
     except AssertionError as exc:
         raise RuntimeError(
             "fox-overlay agent monkey-patch drift: the overlay no longer matches "

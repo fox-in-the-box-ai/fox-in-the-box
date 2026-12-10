@@ -710,6 +710,31 @@ jobs:
           docker logs selftest-fox
           exit 1
 
+      - name: "Gateway shim fired: Fox agent plugins applied at boot (#1000)"
+        run: |
+          set -euo pipefail
+          # bootstrap_for_gateway() logs this marker at INFO when the gateway
+          # shim calls register() at REAL boot. A docker-exec python import
+          # cannot observe the gateway's in-process patch state, so assert the
+          # marker in the boot log instead. Hermes centralized logging routes
+          # INFO+ to $HERMES_HOME/logs/agent.log (/data/data/hermes/logs); the
+          # supervisord hermes-gateway stdout/stderr logs under /data/logs are
+          # also checked. Grep after /health so the gateway has finished its
+          # startup logging (no boot race).
+          MARKER='fox agent-plugin bootstrap applied'
+          for i in $(seq 1 12); do
+            if docker exec selftest-fox sh -c \
+                "grep -rFq -- '$MARKER' /data/data/hermes/logs /data/logs/hermes-gateway.log /data/logs/hermes-gateway.err 2>/dev/null"; then
+              echo "✅ gateway shim fired: '$MARKER' present in the boot log"
+              exit 0
+            fi
+            echo "  marker not yet present... ($i/12)"
+            sleep 5
+          done
+          echo "::error::Fox agent-plugin bootstrap marker never appeared — the gateway shim did not fire register() at boot"
+          docker exec selftest-fox sh -c 'ls -R /data/data/hermes/logs /data/logs 2>/dev/null; echo ---; tail -n 40 /data/data/hermes/logs/agent.log 2>/dev/null' || true
+          exit 1
+
       - name: "Phase A: _WELL_KNOWN/_POOL_ID_MAP sync assertions (in-image, hard-fail)"
         run: |
           set -euo pipefail
