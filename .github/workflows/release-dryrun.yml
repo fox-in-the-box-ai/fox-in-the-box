@@ -1,0 +1,246 @@
+# .github/workflows/release-dryrun.yml
+#
+# Pre-tag rehearsal of the release gates (#1044). Run this by hand against a
+# candidate ref BEFORE pushing a vX.Y.Z tag, so a Trivy regression, a contract
+# violation, or the #1039 bare-metal .deb issue is caught while it is still
+# cheap to fix — not at tag time when the author has moved on.
+#
+# Dispatch-ONLY. It must never be a push/pull_request trigger: the real release
+# gate (release.yml) runs only on tag push, never on PRs, so it can't self-block
+# the PR that ships a fix — this rehearsal preserves that invariant by being
+# manual-only.
+#
+# It mirrors release.yml's `trivy-release-gate` and `contract-assert` steps
+# against the SAME candidate index digest, plus a report-only amd64 .deb build:
+#   * Trivy — report-only (exit-code: 0); findings land in the job summary.
+#   * contract-assert — fails loud (same as the real gate) so a broken surface
+#     is surfaced; the version pin is relaxed because a dispatch-built candidate
+#     carries a dev version (the real gate pins it at tag time).
+#   * build-deb (amd64) — non-gating (continue-on-error); surfaces #1039 early.
+#
+# Pass `digest` to scan an already-built candidate (e.g. the :latest main built)
+# with no rebuild. Leave it empty to build a fresh candidate via
+# build-container.yml — note that path pushes the mutable :latest tag exactly as
+# a normal main build does.
+
+name: Release gate dry-run
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref (tag/branch/SHA) being rehearsed — checks out its .trivyignore, contract probe, and .deb build."
+        required: true
+        type: string
+      digest:
+        description: "Optional candidate image digest (sha256:...). Set it to scan existing bytes without a rebuild; leave empty to build a fresh candidate."
+        required: false
+        type: string
+        default: ""
+
+concurrency:
+  group: release-dryrun-${{ inputs.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Build a fresh candidate only when no digest was supplied. Reuses the real
+  # build pipeline so the rehearsal scans the exact bytes a release would.
+  build-candidate:
+    name: Build candidate container
+    if: ${{ inputs.digest == '' }}
+    uses: ./.github/workflows/build-container.yml
+    permissions:
+      contents: read
+      packages: write
+      # build-container.yml's main-push failure handler declares issues:write;
+      # nested-workflow permission validation is unconditional, so grant it at
+      # the caller even though that job never runs on a dispatch ref (mirrors
+      # release.yml's wait-for-container).
+      issues: write
+
+  # Pick the digest to rehearse against: the supplied input wins, else the
+  # freshly built candidate. Fail loud if neither is available.
+  resolve-digest:
+    name: Resolve candidate digest
+    needs: [build-candidate]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.pick.outputs.digest }}
+    steps:
+      - name: Pick digest
+        id: pick
+        env:
+          INPUT_DIGEST: ${{ inputs.digest }}
+          BUILT_DIGEST: ${{ needs.build-candidate.outputs.digest }}
+        run: |
+          set -euo pipefail
+          DIGEST="${INPUT_DIGEST:-$BUILT_DIGEST}"
+          if [[ -z "$DIGEST" ]]; then
+            echo "::error::No candidate digest — supply the 'digest' input or let the build job produce one."
+            exit 1
+          fi
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "Rehearsing against candidate digest: $DIGEST"
+
+  # ── Trivy gate rehearsal — mirrors release.yml trivy-release-gate inputs,
+  # but report-only: exit-code 0 and findings in the job summary. A human reads
+  # the table and decides; it never blocks (nothing is tagged yet).
+  trivy-dryrun:
+    name: Trivy release gate (dry-run, report-only)
+    needs: [resolve-digest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout (for the ignore files)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Trivy scan candidate digest (report-only — mirrors the release gate inputs)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ghcr.io/fox-in-the-box-ai/cloud@${{ needs.resolve-digest.outputs.digest }}
+          format: table
+          output: trivy-dryrun.txt
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore,.trivyignore.yaml
+          exit-code: 0
+
+      - name: Publish findings to the job summary
+        if: always()
+        env:
+          DIGEST: ${{ needs.resolve-digest.outputs.digest }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Trivy release-gate dry-run (report-only)"
+            echo ""
+            echo "Image: \`ghcr.io/fox-in-the-box-ai/cloud@${DIGEST}\`"
+            echo "Severity CRITICAL,HIGH · ignore-unfixed: true · ignorefiles .trivyignore,.trivyignore.yaml"
+            echo ""
+            echo '```'
+            cat trivy-dryrun.txt 2>/dev/null || echo "(no trivy output captured)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ── Contract-assert rehearsal — mirrors release.yml contract-assert against
+  # the same candidate digest, including the ephemeral managed-mode secrets.
+  # Fails loud (like the real gate) so a broken contract surface shows up before
+  # the tag. The version pin is relaxed: a dispatch-built candidate reports a
+  # dev version, and the real gate pins the exact tag at release time.
+  contract-assert-dryrun:
+    name: Contract-assert gate (dry-run)
+    needs: [resolve-digest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout (for the probe script)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Start candidate container in managed mode
+        env:
+          DIGEST: ${{ needs.resolve-digest.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # Ephemeral, throwaway managed-mode credentials — generated per run,
+          # never persisted, not real secrets. Masked so they never print, and
+          # FOX_PLANE_AUTH_SECRET is handed to the probe step via $GITHUB_ENV.
+          FOX_PLANE_AUTH_SECRET="probe-$(openssl rand -hex 16)"
+          HERMES_WEBUI_PASSWORD="pw-$(openssl rand -hex 16)"
+          echo "::add-mask::$FOX_PLANE_AUTH_SECRET"
+          echo "::add-mask::$HERMES_WEBUI_PASSWORD"
+          echo "FOX_PLANE_AUTH_SECRET=$FOX_PLANE_AUTH_SECRET" >> "$GITHUB_ENV"
+          # A minimal valid skillset manifest so /skillset returns a manifest
+          # (not the empty-instance 404). JSON is valid YAML, so no indentation
+          # pitfalls inside the workflow block scalar.
+          mkdir -p "${{ runner.temp }}/fox-skillset"
+          printf '%s\n' '{"name": "fox-contract-probe", "version": "1.0.0", "contract_version": "2.0.0", "data_sources": [{"binding": "probe-source"}], "capabilities": {"web_search": true}}' \
+            > "${{ runner.temp }}/fox-skillset/skillset.yaml"
+          chmod 644 "${{ runner.temp }}/fox-skillset/skillset.yaml"
+          docker run -d \
+            --name contract-fox \
+            --cap-add=NET_ADMIN \
+            --device /dev/net/tun \
+            --sysctl net.ipv4.ip_forward=1 \
+            -e HERMES_WEBUI_PASSWORD="$HERMES_WEBUI_PASSWORD" \
+            -e FOX_PLANE_AUTH_SECRET="$FOX_PLANE_AUTH_SECRET" \
+            -e FOX_SKILLSET_PATH=/fox-contract/skillset.yaml \
+            -v "${{ runner.temp }}/fox-skillset/skillset.yaml:/fox-contract/skillset.yaml:ro" \
+            -p 127.0.0.1:8787:8787 \
+            "ghcr.io/fox-in-the-box-ai/cloud@$DIGEST"
+
+      - name: Probe the instance contract (7 surfaces, fail loud)
+        env:
+          # FOX_PLANE_AUTH_SECRET is inherited from $GITHUB_ENV (masked).
+          # Empty expected-version → contract_assert.py skips the version pin
+          # (<any>): a dispatch-built candidate carries a dev version, and the
+          # real gate pins the exact tag at release time.
+          FOX_EXPECTED_VERSION: ""
+        run: |
+          set -euo pipefail
+          python3 scripts/contract_assert.py \
+            --base-url http://127.0.0.1:8787 \
+            --expected-version "$FOX_EXPECTED_VERSION"
+
+      - name: Container logs on failure
+        if: failure()
+        run: docker logs contract-fox || true
+
+      - name: Tear down
+        if: always()
+        run: docker rm -f contract-fox || true
+
+  # ── .deb build rehearsal (amd64) — NON-GATING (continue-on-error). The real
+  # build-deb is deferred to v0.8.1 (release.yml), blocked on the #1039 bare-
+  # metal pip path (#1037). Running it here surfaces that breakage early without
+  # failing the rehearsal.
+  build-deb-dryrun:
+    name: Build .deb amd64 (dry-run, non-gating)
+    runs-on: ubuntu-22.04
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          submodules: recursive
+
+      - name: Install dpkg-dev
+        run: sudo apt-get install -y -q dpkg-dev
+
+      - name: Build .deb (amd64)
+        run: bash packages/deb/build.sh amd64
+
+      - name: Note outcome in the job summary
+        if: always()
+        run: |
+          set -euo pipefail
+          {
+            echo "## .deb amd64 build (dry-run, non-gating)"
+            echo ""
+            echo "This job is informational only (#1044): it surfaces the #1039 bare-metal .deb issue early and never blocks the rehearsal. Read the build log above for detail."
+          } >> "$GITHUB_STEP_SUMMARY"
