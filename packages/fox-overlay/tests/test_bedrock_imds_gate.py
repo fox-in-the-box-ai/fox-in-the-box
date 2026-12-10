@@ -152,7 +152,8 @@ def test_resolver_without_instance_metadata_kwarg_refuses_patch(monkeypatch):
     monkeypatch.setitem(sys.modules, "agent", agent_pkg)
     monkeypatch.setitem(sys.modules, "agent.bedrock_adapter", adapter)
 
-    with pytest.raises(AssertionError, match="instance_metadata"):
+    # Explicit raise (not `assert`) so the guard survives `python -O`.
+    with pytest.raises(RuntimeError, match="instance_metadata"):
         gate.apply_bedrock_adapter_patches()
 
 

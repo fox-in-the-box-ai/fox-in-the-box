@@ -72,9 +72,13 @@ def bootstrap_for_gateway() -> None:
       overlay no longer matches the pinned hermes-agent source. Re-raised as a
       boot-refusing ``RuntimeError`` so the container fails at boot instead of
       serving un-patched Hermes.
-    * ``ImportError`` — the overlay's agent targets are genuinely absent (the
-      additive/removable invariant, §19.4 #2: a build with the overlay stripped
-      must still boot vanilla). Logged and swallowed.
+    * ``ImportError`` — by the time this runs the overlay package is already
+      imported, so an ImportError from ``register()`` means an agent target was
+      renamed/removed upstream (drift), NOT genuine absence. Re-raised as a
+      boot-refusing ``RuntimeError``. register()'s import graph is core-upstream
+      only (``agent``/``cron``), so this cannot false-fire on a missing optional
+      dependency. Genuine "overlay not installed" is caught one level up, at the
+      gateway shim's ``from fox_overlay.agent_plugins import ...``.
     * any other ``Exception`` — an unexpected bootstrap failure. Re-raised as a
       boot-refusing ``RuntimeError`` rather than booting without the patches.
 
@@ -84,7 +88,7 @@ def bootstrap_for_gateway() -> None:
     Note: the Bedrock IMDS gate WRAPS (does not source-substitute) its target,
     so it raises no ``AssertionError`` on upstream drift — its anchor is guarded
     separately by ``aws_bedrock_auth.apply_bedrock_adapter_patches()``'s
-    ``instance_metadata`` signature assertion.
+    ``instance_metadata`` signature check.
     """
     if os.environ.get(_DISABLE_ENV, "").strip().lower() in ("1", "true", "yes"):
         _log.info("%s set — skipping Fox agent-plugin bootstrap", _DISABLE_ENV)
@@ -97,10 +101,14 @@ def bootstrap_for_gateway() -> None:
             "the pinned hermes-agent source. Refusing to boot the gateway on "
             "un-patched Hermes — re-anchor the overlay against the pinned agent."
         ) from exc
-    except ImportError:
-        _log.debug(
-            "fox-overlay agent targets not importable — booting without Fox agent patches"
-        )
+    except ImportError as exc:
+        # Genuine absence is handled at the gateway shim (its outer
+        # `except ImportError` around importing this module); if we got here the
+        # overlay IS present, so an unimportable agent target is upstream drift.
+        raise RuntimeError(
+            "fox-overlay agent targets not importable — upstream drift; "
+            "refusing to boot un-patched"
+        ) from exc
     except Exception as exc:
         raise RuntimeError(
             "fox-overlay agent-plugin bootstrap failed unexpectedly — refusing to "

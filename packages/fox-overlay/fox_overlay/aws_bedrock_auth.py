@@ -63,13 +63,20 @@ def apply_bedrock_adapter_patches() -> None:
     # Bedrock patch wraps (does not source-substitute) its target, so no
     # AssertionError would otherwise fire; this signature check is its drift
     # signal, surfacing as a boot-refusing error via bootstrap_for_gateway().
+    # `in parameters` also trips if a future upstream collapses the signature to
+    # bare **kwargs (instance_metadata stops being a named parameter) — that
+    # fails safe (refuses to patch) rather than forwarding into a signature the
+    # gate can no longer rely on.
     _resolve_params = inspect.signature(ba.resolve_aws_auth_env_var).parameters
-    assert "instance_metadata" in _resolve_params, (
-        "agent.bedrock_adapter.resolve_aws_auth_env_var lost its "
-        "'instance_metadata' keyword — the Fox IMDS gate can no longer disable "
-        "the EC2 metadata leg. Re-anchor the Bedrock overlay against the pinned "
-        "hermes-agent."
-    )
+    if "instance_metadata" not in _resolve_params:
+        # Explicit raise, NOT `assert`: a security drift-guard must survive
+        # `python -O` / PYTHONOPTIMIZE, which strips assert statements.
+        raise RuntimeError(
+            "agent.bedrock_adapter.resolve_aws_auth_env_var lost its "
+            "'instance_metadata' keyword — the Fox IMDS gate can no longer disable "
+            "the EC2 metadata leg. Re-anchor the Bedrock overlay against the pinned "
+            "hermes-agent."
+        )
 
     _orig_resolve = ba.resolve_aws_auth_env_var
 

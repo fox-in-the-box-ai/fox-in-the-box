@@ -230,7 +230,9 @@ jobs:
           submodules: recursive
 
       - name: Install dpkg-dev
-        run: sudo apt-get install -y -q dpkg-dev
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y -q dpkg-dev
 
       - name: Build .deb (amd64)
         run: bash packages/deb/build.sh amd64

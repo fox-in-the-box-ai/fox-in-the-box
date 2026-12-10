@@ -49,10 +49,42 @@ AGENT_DIR_CANDIDATES = (
     "/app/hermes-agent",
 )
 
+# Agent monkey-patch modules the gateway bootstrap (agent_plugins.register)
+# applies. They import upstream (agent.*, cron.*) at MODULE LOAD, so importing
+# them here against the real hermes-agent hard-fails the build if upstream
+# renamed/removed a target. check-overlay-basis.sh only validates patch/removal
+# TEXT, and the boot-time bootstrap_for_gateway() guard wouldn't fire until a
+# container actually started — this closes that build-time gap (#1045 / #1044).
+_AGENT_OVERLAY_MODULES = (
+    "fox_overlay.agent_plugins.fox_overlay_plugin.monkey_patches.auxiliary_client",
+    "fox_overlay.agent_plugins.fox_overlay_plugin.monkey_patches.cron_diagnostics",
+    "fox_overlay.agent_plugins.fox_overlay_plugin.monkey_patches.bedrock_imds",
+    # The bedrock gate wraps this upstream module lazily (not at its own module
+    # load), so import it explicitly to catch a rename of the adapter itself.
+    "agent.bedrock_adapter",
+)
+
 
 def _die(msg: str) -> None:
     print(f"FAIL: {msg}", file=sys.stderr)
     sys.exit(1)
+
+
+def _check_agent_overlay_imports() -> None:
+    """Hard-fail if any agent monkey-patch module won't import against the real
+    hermes-agent — upstream rename/removal drift. Requires the agent dir on
+    sys.path (done by _import_surfaces) and fox_overlay installed in the venv
+    (install-core `uv pip install -e` into the agent venv)."""
+    import importlib
+
+    for name in _AGENT_OVERLAY_MODULES:
+        try:
+            importlib.import_module(name)
+        except ImportError as exc:
+            _die(
+                f"agent overlay module {name!r} failed to import against the "
+                f"real hermes-agent — upstream rename/removal drift: {exc}"
+            )
 
 
 def _import_surfaces():
@@ -135,6 +167,10 @@ def main() -> None:
         well_known,
         pool_id_map,
     ) = _import_surfaces()
+
+    # Build-time drift guard: the gateway bootstrap's monkey-patch modules must
+    # import against the real hermes-agent (hard-fail on upstream rename).
+    _check_agent_overlay_imports()
 
     errors: list[str] = []
 
@@ -264,6 +300,7 @@ def main() -> None:
         )
         sys.exit(1)
 
+    print("OK: agent overlay monkey-patch modules import against real hermes-agent")
     print("OK: _WELL_KNOWN rows match their hermes_cli sync sources")
     print("OK: _POOL_ID_MAP entries are registry-valid and ALIASES round-trip")
     print("OK: protobuf 6.33.6 upb round-trip verified")

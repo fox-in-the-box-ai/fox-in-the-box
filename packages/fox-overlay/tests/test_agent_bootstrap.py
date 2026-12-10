@@ -5,7 +5,10 @@ monkey-patches at gateway boot. Its fail-loud contract (§19.4 invariant 3):
 
 * AssertionError (a _substitute.py anchor/signature drift) → boot-refusing
   RuntimeError, never a silent vanilla boot.
-* ImportError (overlay agent targets genuinely absent) → soft skip.
+* ImportError from register() (an agent target renamed/removed upstream — drift,
+  since the overlay is present by the time bootstrap runs) → boot-refusing
+  RuntimeError. Genuine "overlay not installed" is handled one level up, at the
+  gateway shim, so it is not modelled here.
 * any other Exception → boot-refusing RuntimeError.
 * FITB_DISABLE_AGENT_OVERLAY=1 → skip register() entirely.
 
@@ -108,17 +111,23 @@ def test_assertion_error_refuses_boot(agent_plugins, monkeypatch):
     assert isinstance(exc_info.value.__cause__, AssertionError)
 
 
-def test_import_error_is_soft(agent_plugins, monkeypatch):
-    """A genuinely-absent agent target (ImportError) → soft skip, no raise."""
+def test_import_error_from_register_refuses_boot(agent_plugins, monkeypatch):
+    """An ImportError from register() is upstream drift (an agent target was
+    renamed/removed) — the overlay is already imported by the time bootstrap
+    runs, so this must fail loud, never boot un-patched. Genuine
+    "overlay not installed" is caught at the gateway shim, not here."""
 
     def _missing(ctx):
-        raise ImportError("agent target absent")
+        raise ImportError("agent target renamed upstream")
 
     monkeypatch.setattr(agent_plugins, "register", _missing)
     monkeypatch.delenv("FITB_DISABLE_AGENT_OVERLAY", raising=False)
 
-    # Must NOT raise — removing the overlay leaves the layer below running.
-    agent_plugins.bootstrap_for_gateway()
+    with pytest.raises(RuntimeError) as exc_info:
+        agent_plugins.bootstrap_for_gateway()
+
+    # The original ImportError is preserved as the cause (not swallowed).
+    assert isinstance(exc_info.value.__cause__, ImportError)
 
 
 def test_unexpected_exception_refuses_boot(agent_plugins, monkeypatch):
