@@ -618,6 +618,27 @@ class TestPinnedLLMTruthTable:
         assert "registry shape" in excinfo.value.reason
 
 
+# ── installed-wheel ↔ audited-pin parity (#1047) ───────────────────────
+
+
+def test_installed_mem0_version_matches_audited_pin():
+    """The validate-overlay CI job installs a real mem0ai wheel; its version
+    MUST equal the pin the PinnedOpenAILLM tripwire was audited against, or the
+    #780 QdrantConfig acceptance tests (and the truth-table fakes above) run
+    against un-audited library internals.  Skips where mem0ai is absent (local
+    dev without it); runs in CI, which installs it per the module docstring."""
+    mem0 = pytest.importorskip(
+        "mem0",
+        reason="mem0ai not installed here (CI installs it; see module docstring)",
+    )
+    pinned = pytest.importorskip("agent_memory_plugins.mem0_oss._pinned_llm")
+    assert mem0.__version__ == pinned._AUDITED_MEM0_VERSION, (
+        f"installed mem0ai {mem0.__version__} does not match the audited pin "
+        f"{pinned._AUDITED_MEM0_VERSION} — re-audit the pin and bump the "
+        "validate-overlay install line + requirements.lock together"
+    )
+
+
 # ── is_available() → state.json (design §a.2 structural guarantees) ────
 
 
