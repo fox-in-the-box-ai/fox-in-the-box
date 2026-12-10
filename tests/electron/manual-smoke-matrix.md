@@ -2,7 +2,7 @@
 
 This matrix validates that desktop users can reach web onboarding in one click.
 
-**Runtime under test:** Electron 44.1.1 (Chromium 150 / Node 24) on main since #750 — ships with the next release; v0.7.60 shipped 42.8.0. Run the full matrix on both platforms whenever the Electron major changes.
+**Runtime under test:** Electron 44.4.3 (Chromium 150 / Node 24) on main — shipped in v0.7.62 (#848); v0.7.60 shipped 42.8.0. Run the full matrix on both platforms whenever the Electron major changes.
 
 ## Platforms
 
@@ -14,7 +14,7 @@ This matrix validates that desktop users can reach web onboarding in one click.
 1. Docker absent:
    - Launch app.
    - Allow guided Docker setup.
-   - Verify browser opens `http://127.0.0.1:8787/` (native hermes-webui first-run flow — the former Fox `/setup` wizard was removed) without restarting the flow manually.
+   - Verify browser opens `http://127.0.0.1:8787/` and, on first run, redirects to the Fox `/setup` onboarding wizard (patch 003 onboarding-redirect) without restarting the flow manually.
 2. Docker installed but stopped:
    - Stop Docker Desktop.
    - Launch app and verify daemon wait/recovery flow, then onboarding opens.

@@ -8,9 +8,11 @@ Three bugs surfaced when using a local Ollama model:
    wrong colon when parsing `@custom:llama3.1:latest`.
 3. Backend _split_provider_qualified_model() used rsplit(":", 1) instead
    of split(":", 1) — same mis-parse for model tags containing colons.
+   Fixed natively upstream in #6722 (Fox patch 008 retired at v0.52.763),
+   so Fox no longer carries or tests the backend split.
 
-This file covers bugs #1 (use_model config output) and #3 (split logic).
-Bug #2 is JavaScript; tested in the Electron/Playwright suite.
+This file covers bug #1 (use_model config output). Bug #2 is JavaScript
+(tested in the Electron/Playwright suite); bug #3 is now upstream-native.
 """
 import importlib
 import sys
@@ -111,105 +113,3 @@ class TestUseModelProviderRouting:
         model_cfg = saved["cfg"]["model"]
         # Only the four keys we explicitly set should be present
         assert set(model_cfg.keys()) == {"provider", "base_url", "default", "name"}
-
-
-# ── _split_provider_qualified_model() ──────────────────────────────────────
-
-
-@pytest.fixture
-def split_fn(monkeypatch):
-    """Import _split_provider_qualified_model from the working tree.
-
-    The function lives in forks/hermes-webui/api/routes.py. We add the
-    parent directory to sys.path temporarily so we can import it without
-    a full hermes-webui install. We also need to stub its upstream
-    dependencies.
-    """
-    import pathlib
-    routes_dir = pathlib.Path(__file__).resolve().parents[3] / "forks" / "hermes-webui"
-
-    # routes.py imports many upstream modules at module level. Rather than
-    # fighting with all of them, we extract just the two functions we need
-    # by reading the source and exec-ing the relevant slice.
-    routes_path = routes_dir / "api" / "routes.py"
-    source = routes_path.read_text(encoding="utf-8")
-
-    # Extract _clean_session_model_provider and _split_provider_qualified_model.
-    # The colon-split fix (patch 008) changes rsplit(":", 1) to split(":", 1)
-    # at Docker build time. Apply the same substitution here so the test
-    # validates the PATCHED behavior.
-    ns = {}
-    for fn_name in ("_clean_session_model_provider", "_split_provider_qualified_model"):
-        start = source.index(f"def {fn_name}(")
-        rest = source[start:]
-        lines = rest.split("\n")
-        fn_lines = [lines[0]]
-        for line in lines[1:]:
-            if line and not line[0].isspace() and not line.startswith("#"):
-                break
-            fn_lines.append(line)
-        fn_source = "\n".join(fn_lines)
-        if fn_name == "_split_provider_qualified_model":
-            assert '.rsplit(":", 1)' in fn_source or '.split(":", 1)' in fn_source, (
-                "anchor for patch 008 not found in _split_provider_qualified_model"
-            )
-            fn_source = fn_source.replace('.rsplit(":", 1)', '.split(":", 1)')
-        exec(fn_source, ns)
-
-    yield ns["_split_provider_qualified_model"]
-
-
-class TestSplitProviderQualifiedModel:
-    """Regression: rsplit(":", 1) mis-parses model tags with colons."""
-
-    def test_custom_provider_with_model_tag(self, split_fn):
-        """@custom:llama3.1:latest -> ("llama3.1:latest", "custom")"""
-        bare, provider = split_fn("@custom:llama3.1:latest")
-        assert bare == "llama3.1:latest"
-        assert provider == "custom"
-
-    def test_simple_provider_no_tag(self, split_fn):
-        """@anthropic:claude-sonnet-4-20250514 -> ("claude-sonnet-4-20250514", "anthropic")"""
-        bare, provider = split_fn("@anthropic:claude-sonnet-4-20250514")
-        assert bare == "claude-sonnet-4-20250514"
-        assert provider == "anthropic"
-
-    def test_bare_model_no_prefix(self, split_fn):
-        """llama3.1:latest -> ("llama3.1:latest", None)"""
-        bare, provider = split_fn("llama3.1:latest")
-        assert bare == "llama3.1:latest"
-        assert provider is None
-
-    def test_openrouter_slash_model(self, split_fn):
-        """@openrouter:meta-llama/llama-3-8b-instruct -> correct split"""
-        bare, provider = split_fn("@openrouter:meta-llama/llama-3-8b-instruct")
-        assert bare == "meta-llama/llama-3-8b-instruct"
-        assert provider == "openrouter"
-
-    def test_ollama_provider_with_model_tag(self, split_fn):
-        """@ollama:phi4-mini:latest -> ("phi4-mini:latest", "ollama")
-
-        Even though we now write provider: "custom" to config.yaml,
-        upstream URL-based detection may produce @ollama: prefixed
-        model strings. The split must still handle them correctly.
-        """
-        bare, provider = split_fn("@ollama:phi4-mini:latest")
-        assert bare == "phi4-mini:latest"
-        assert provider == "ollama"
-
-    def test_empty_string(self, split_fn):
-        bare, provider = split_fn("")
-        assert bare == ""
-        assert provider is None
-
-    def test_at_only(self, split_fn):
-        """Edge case: bare @ with no colon."""
-        bare, provider = split_fn("@")
-        assert bare == "@"
-        assert provider is None
-
-    def test_model_with_multiple_colons_in_tag(self, split_fn):
-        """@custom:org/model:v2:latest -> provider is 'custom', rest is model"""
-        bare, provider = split_fn("@custom:org/model:v2:latest")
-        assert bare == "org/model:v2:latest"
-        assert provider == "custom"

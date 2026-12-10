@@ -220,7 +220,20 @@ jobs:
           SOURCES=()
           for f in *; do SOURCES+=("${IMAGE}@sha256:${f}"); done
           echo "Sources: ${SOURCES[*]}"
-          docker buildx imagetools create -t "${IMAGE}:${TAG}" "${SOURCES[@]}"
+          # Primary tag: :dev on PRs, :latest on main pushes. On PRs ALSO
+          # publish an immutable per-commit manifest `sha-<GITHUB_SHA>` so
+          # playwright.yml can run its required `smoke` check against the
+          # bytes THIS PR built (#331/#991). The :dev tag is mutable — a
+          # concurrent PR's build overwrites it — so it can't be a safe
+          # per-PR target; the sha- tag is keyed on github.sha, which the
+          # playwright workflow sees identically for the same pull_request
+          # event. This replaces the old habit of smoke-testing :stable,
+          # i.e. the PRE-merge webui, which shipped #331 broken for 6 releases.
+          TAG_ARGS=(-t "${IMAGE}:${TAG}")
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            TAG_ARGS+=(-t "${IMAGE}:sha-${GITHUB_SHA}")
+          fi
+          docker buildx imagetools create "${TAG_ARGS[@]}" "${SOURCES[@]}"
           # Capture the index digest from the freshly-pushed manifest list.
           # `inspect --raw` returns the canonical bytes; their content
           # digest IS the manifest-list digest. Use --format for stability.
@@ -588,23 +601,37 @@ jobs:
           fi
           echo "✅ /v1/embeddings returned HTTP 200 with a 768-dim vector on ${{ matrix.platform.short }}"
 
-      - name: Verify pip lock consistency
+      - name: Verify lock consistency
         run: |
           set -euo pipefail
           # HARD GATE (#795): compare the committed lock (baked into the image
-          # at build time) against the live pip freeze. Runs on BOTH arches
-          # (no amd64 gate) — it was amd64-only and `::warning`-only, so the
-          # #791 bump shipped a 2-pin-stale lock undetected (CI green did not
-          # enforce lock==freeze) and arch-specific pin drift on arm64 was
+          # at build time) against the live freeze of the baked venv. Runs on
+          # BOTH arches (no amd64 gate) — it was amd64-only and `::warning`-only,
+          # so the #791 bump shipped a 2-pin-stale lock undetected (CI green did
+          # not enforce lock==freeze) and arch-specific pin drift on arm64 was
           # never verified. docker cp avoids a network fetch on fork PRs.
+          #
+          # v0.8.0: the venv is uv-built at /app/hermes-agent/.venv, so freeze it
+          # with `uv pip freeze --python <venv>` (uv is present in the image as a
+          # build tool; the venv itself carries no pip to `python -m pip freeze`).
+          #
+          # NB (spec step 11, documented decision): a `cd forks/hermes-agent &&
+          # uv lock --check` upstream-drift tripwire is DELIBERATELY NOT added.
+          # (1) It would be flaky: the agent's [tool.uv] exclude-newer is RELATIVE
+          # ("3 days", stored as exclude-newer-span "P3D"), so `uv lock --check`
+          # re-resolves against a shifting window and can fail spuriously as new
+          # releases land. (2) It would be redundant: the submodule is a single
+          # pinned commit carrying pyproject.toml AND uv.lock together, so the
+          # lock can never drift from pyproject at a given pin. The real build's
+          # `uv sync --frozen` already fails hard if the committed lock is stale.
           docker cp test-fox:/app/requirements.lock /tmp/lock-from-image.txt
           grep -v '^#' /tmp/lock-from-image.txt | grep -v '^$' | sort > /tmp/lock.txt
-          docker exec test-fox pip freeze --exclude-editable 2>/dev/null | sort > /tmp/freeze.txt
+          docker exec test-fox uv pip freeze --python /app/hermes-agent/.venv --exclude-editable 2>/dev/null | sort > /tmp/freeze.txt
           if ! diff -u /tmp/lock.txt /tmp/freeze.txt; then
-            echo "::error::pip freeze differs from requirements.lock on ${{ matrix.platform.short }} — the committed lock is stale. Regenerate with: docker run --rm --entrypoint pip <image> freeze --exclude-editable | sort > packages/integration/requirements.lock"
+            echo "::error::uv pip freeze differs from requirements.lock on ${{ matrix.platform.short }} — the committed lock is stale. Regenerate with: docker run --rm --entrypoint sh <image> -c 'uv pip freeze --python /app/hermes-agent/.venv --exclude-editable' | sort > packages/integration/requirements.lock"
             exit 1
           fi
-          echo "pip freeze matches requirements.lock on ${{ matrix.platform.short }}"
+          echo "uv pip freeze matches requirements.lock on ${{ matrix.platform.short }}"
 
       - name: Container logs (always — debug)
         if: always()
@@ -686,8 +713,12 @@ jobs:
       - name: "Phase A: _WELL_KNOWN/_POOL_ID_MAP sync assertions (in-image, hard-fail)"
         run: |
           set -euo pipefail
+          # Agent deps (ruamel/httpx/protobuf) live in the uv venv, not system
+          # site-packages (py3.14 + uv migration), so the in-image self-test must
+          # run the venv interpreter — the same one supervisord uses via venv_bin
+          # on PATH. The test inserts the agent source dir on sys.path itself.
           docker exec selftest-fox \
-            python3 /app/fox-overlay/tests/image_selftest_phase_a.py
+            /app/hermes-agent/.venv/bin/python3 /app/fox-overlay/tests/image_selftest_phase_a.py
 
       - name: "Phase B: real memory activation with a stub key"
         run: |
@@ -703,7 +734,7 @@ jobs:
             -e PYTHONPATH=/data/apps/hermes-agent \
             -e MEM0_TELEMETRY=False \
             -e OPENROUTER_API_KEY=sk-or-selftest-stub-key \
-            selftest-fox python3 -m plugins.memory.mem0_oss.preflight)
+            selftest-fox /app/hermes-agent/.venv/bin/python3 -m plugins.memory.mem0_oss.preflight)
           echo "$OUT"
           LINES=$(echo "$OUT" | grep -cE '^memory: (READY|OFF|ERROR)' || true)
           if [[ "$LINES" != "1" ]]; then
@@ -745,7 +776,7 @@ jobs:
             -e PYTHONPATH=/data/apps/hermes-agent \
             -e MEM0_TELEMETRY=False \
             -e OPENROUTER_API_KEY=sk-or-selftest-stub-key \
-            selftest-fox python3 /app/fox-overlay/tests/image_selftest_phase_b.py
+            selftest-fox /app/hermes-agent/.venv/bin/python3 /app/fox-overlay/tests/image_selftest_phase_b.py
           echo "✅ real memory activation verified (pinned LLM, armed tripwire, local search op)"
 
       - name: Container logs (always — debug)

@@ -1,9 +1,11 @@
 """Agent-side monkey-patch regression tests.
 
-Refreshed for hermes-agent v2026.9.21 (#849). The cron diagnostics patches
-moved from text-anchor substitution to the function-WRAP idiom; the two
-auxiliary_client patches remain text-anchor substitutions. This suite
-verifies, after ``register()`` runs:
+Refreshed for hermes-agent v2026.9.21 (#849), re-anchored for v0.23.6. The
+cron diagnostics patches use the function-WRAP idiom;
+``auxiliary_client._resolve_task_provider_model`` stays a text-anchor
+substitution, while ``_get_auxiliary_task_config`` became a WRAP at v0.23.6
+(upstream relocated it to ``agent.auxiliary_task_config`` and has no native
+``auxiliary.default``). This suite verifies, after ``register()`` runs:
 
 * text-anchor patches (substitute_function) carry their sentinel on the
   recompiled FUNCTION object, and their target is still defined exactly
@@ -31,17 +33,20 @@ import pytest
 # Skip the whole module if hermes-agent isn't installed (local dev without
 # the full stack). Container CI/QA invokes this with hermes-agent present.
 pytest.importorskip("agent.auxiliary_client")
+pytest.importorskip("agent.auxiliary_task_config")
 pytest.importorskip("cron.jobs")
 pytest.importorskip("cron.scheduler")
-pytest.importorskip("tools.cronjob_job_args")
+# Relocated upstream at v0.23.6: tools/cronjob_job_args -> cron/job_args.
+pytest.importorskip("cron.job_args")
 # Imported BEFORE register() runs (below): cronjob_tools re-imports _format_job
 # by value at load, so this ordering is exactly what would expose a
 # silently-inert definition-module-only wrap.
 pytest.importorskip("tools.cronjob_tools")
 
-from agent import auxiliary_client  # noqa: E402
+from agent import auxiliary_client, auxiliary_task_config  # noqa: E402
+from cron import job_args as cron_job_args  # noqa: E402
 from cron import jobs, scheduler  # noqa: E402
-from tools import cronjob_job_args, cronjob_tools  # noqa: E402
+from tools import cronjob_tools  # noqa: E402
 
 from fox_overlay.agent_plugins import register  # noqa: E402
 
@@ -53,24 +58,23 @@ FUNCTION_SENTINELS = [
         "_resolve_task_provider_model",
         "_fox_patched_provider_auto_fallback",
     ),
-    (
-        auxiliary_client,
-        "_get_auxiliary_task_config",
-        "_fox_patched_auxiliary_default_fallback",
-    ),
     (scheduler, "run_job", "_fox_patched_run_job_diagnostics"),
 ]
 
-# WRAP patches — sentinel on the MODULE.
+# WRAP patches — sentinel on the MODULE. _get_auxiliary_task_config became a
+# wrap at v0.23.6 (recomposed from a text splice when upstream relocated it to
+# agent.auxiliary_task_config); its sentinel lands on the module, like cron's.
 MODULE_SENTINELS = [
+    (auxiliary_task_config, "_fox_patched_auxiliary_default_fallback"),
     (jobs, "_fox_patched_record_run_outcome_history"),
-    (cronjob_job_args, "_fox_patched_format_job_failure_history"),
+    (cron_job_args, "_fox_patched_format_job_failure_history"),
 ]
 
-# Text-anchor targets that must stay defined exactly once at module scope.
+# Text-anchor targets that must stay defined exactly once at module scope
+# (a rename or duplicate upstream silently breaks a text anchor). The aux.default
+# wrap is NOT here — a wrap depends on the symbol, not its source text.
 AST_EXACTLY_ONCE = [
     (auxiliary_client, "_resolve_task_provider_model"),
-    (auxiliary_client, "_get_auxiliary_task_config"),
 ]
 
 
@@ -134,7 +138,7 @@ def test_format_job_wrap_reaches_tool_api_surface():
     ran. The wrap must reach THAT binding or the failure fields are silently
     inert on the surface users actually hit. This is the #849 regression guard.
     """
-    assert cronjob_tools._format_job is cronjob_job_args._format_job
+    assert cronjob_tools._format_job is cron_job_args._format_job
     assert (
         getattr(
             cronjob_tools._format_job, "_fox_patched_format_job_failure_history", False
@@ -238,6 +242,48 @@ def test_cron_diag_block_has_diagnostics_but_no_traceback():
     none_block = cd._fox_cron_diag_block(None, "sid")
     assert "## Agent Diagnostics" in none_block
     assert "**Session log:** `~/.hermes/sessions/session_sid.json`" in none_block
+
+
+# ── aux.default recompose (v0.23.6 wrap) — route-coupling regression ──────────
+# These exercise the wrapped agent.auxiliary_task_config._get_auxiliary_task_config
+# through a session-scoped config (no disk), so they resolve the WRAPPER installed
+# by register() (accessed via the module attribute at call time).
+
+
+def test_auxiliary_default_route_split_no_cross_vendor_leak():
+    """A global auxiliary.default full route (vendor A) must NOT leak its
+    provider/base_url when a task pins ONLY a credential key (vendor B). Route
+    keys travel as one unit: pinning any _AUX_ROUTE_KEYS member drops the
+    default's whole route group (broadened _fox_route_pinned, CI r1)."""
+    aux = {
+        "default": {
+            "provider": "vendorA",
+            "base_url": "https://a.example/v1",
+            "api_key": "KEY_A",
+            "timeout": 42,  # non-route: still inherited
+        },
+        "titles": {"api_key": "KEY_B"},  # pins ONLY a credential (vendor B)
+    }
+    with auxiliary_task_config.session_auxiliary_scope(aux):
+        cfg = auxiliary_task_config._get_auxiliary_task_config("titles")
+    assert cfg.get("api_key") == "KEY_B"  # task's own credential wins
+    assert "provider" not in cfg  # vendor-A route fully dropped
+    assert "base_url" not in cfg
+    assert cfg.get("timeout") == 42  # non-route default still layers under
+
+
+def test_auxiliary_default_fills_route_when_task_pins_none():
+    """When a task pins NO route key, the default's full route layers under it;
+    the task's own non-route values still win."""
+    aux = {
+        "default": {"provider": "vendorA", "model": "m-a", "timeout": 7},
+        "titles": {"timeout": 99},  # non-route only → not route-pinned
+    }
+    with auxiliary_task_config.session_auxiliary_scope(aux):
+        cfg = auxiliary_task_config._get_auxiliary_task_config("titles")
+    assert cfg.get("provider") == "vendorA"
+    assert cfg.get("model") == "m-a"
+    assert cfg.get("timeout") == 99
 
 
 def test_register_is_idempotent():

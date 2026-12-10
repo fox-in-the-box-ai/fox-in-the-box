@@ -28,18 +28,20 @@
 GHSA-6v7p-g79w-8964
 
 # setuptools CVE-2025-47273 (70.3.0 -> 78.1.1) — #897c.
-# The ACTIVE interpreter's setuptools is floored at >=78.1.1 in the Dockerfile
-# and resolves to 84.0.0 (fixed) — that is the real control point and it is
-# remediated. This remaining finding is pip's OWN vendored copy: pip 26.2.1
-# (the latest, installed at Dockerfile:85) declares `setuptools==70.3.0` in
+# v0.8.0 removed the Dockerfile `pip install setuptools>=78.1.1` floor: the image
+# migrated to python:3.14-slim + uv, and the agent venv is built from the frozen
+# uv.lock (which owns the floor). There is now NO active setuptools install in
+# the image at all — neither the uv venv (which carries no pip) nor the base
+# site-packages holds one (`pip show setuptools` -> not found) — so the
+# vulnerable PackageIndex download path has no live target. The ONLY remaining
+# finding is pip's OWN vendored copy: pip 26.2.2 declares `setuptools==70.3.0` in
 # pip/_vendor/vendor.txt and ships pip/_vendor/bom.cdx.json listing
-# pkg:pypi/setuptools@70.3.0 — Trivy reads that embedded BOM and reports it
-# with an empty file path. It is bundled with pip (pip's internal pkg_resources,
-# not the vulnerable PackageIndex download path), cannot be upgraded
-# independently, and pip 26.2.1 is the newest release. Deleting pip's vendored
-# BOM would only blind the scanner, not remove the code, so this is an
-# accept-until a pip release vendors setuptools>=78.1.1 (or drops pkg_resources).
-# Tracking: #925.
+# pkg:pypi/setuptools@70.3.0 — Trivy reads that embedded BOM and reports it with
+# an empty file path. It is bundled with pip (internal pkg_resources, not the
+# vulnerable download path), cannot be upgraded independently, and pip 26.2.2 is
+# the newest release. Deleting the vendored BOM would only blind the scanner, so
+# this is an accept-until a pip release vendors setuptools>=78.1.1 (or drops
+# pkg_resources). Tracking: #925.
 CVE-2025-47273
 
 # tailscale Go deps — baked into /usr/bin/tailscale + /usr/sbin/tailscaled by
@@ -56,3 +58,60 @@ CVE-2026-56854
 CVE-2026-46602
 # golang.org/x/image v0.41.0 -> fixed v0.45.0 (needs a fixed tailscale release)
 CVE-2026-46603
+
+# node-tar bundled in npm (fix 7.5.24 / 8.0.0) — cluster disclosed 2026-12-08.
+# NOT an application dependency and NOT remediable at a control point in this
+# repo: this is the node-tar vendored INSIDE npm itself. The Dockerfile installs
+# npm@latest (currently 12.2.3) for install-tooling, and npm 12.2.3 bundles
+# node-tar 7.5.22. There is no npm release yet that bundles tar>=7.5.24, so there
+# is no in-repo control point — the root package.json "tar": "^7.5.16" is NOT the
+# image's tar (npm's vendored copy is what Trivy reports as "tar (package.json)").
+# Reachable only by npm's own package-install path (image build / install
+# tooling), not the Fox runtime request path (webui/agent). Accept until an npm
+# release bundles node-tar>=7.5.24, then drop this block. Tracking: #925.
+CVE-2026-140229
+CVE-2026-140230
+CVE-2026-140231
+CVE-2026-140234
+CVE-2026-140235
+CVE-2026-140236
+CVE-2026-140238
+CVE-2026-140239
+CVE-2026-140240
+CVE-2026-140241
+CVE-2026-140242
+CVE-2026-140244
+CVE-2026-140245
+CVE-2026-140246
+CVE-2026-140247
+CVE-2026-140248
+CVE-2026-140249
+CVE-2026-140250
+CVE-2026-140251
+CVE-2026-140252
+# same vendored-in-npm node-tar cluster surfaced by the release gate's fresher DB (fixed 8.0.0, still vendored by npm 12.2.3); drop at the #925 re-baseline.
+CVE-2026-140118
+CVE-2026-140119
+
+# hermes-agent CVE-2026-53869 — PyPI-source FALSE POSITIVE (#925).
+# Trivy matches hermes-agent's PyPI METADATA version, which the editable (uv)
+# install reports as `0.0.0`, so the advisory's affected-range match fires on a
+# placeholder version. The image actually ships hermes-agent v0.23.6 (the #989
+# platform migration, confirmed live in the v0.8.0 qa/SMOKE_LOG.md), which is far
+# above the advisory's "fixed 0.16.0" — so this is an advisory-range match on
+# `0.0.0`, a false positive, not a live exposure. Expiry: drop when the editable
+# install stamps a real version, or at the #925 re-baseline.
+CVE-2026-53869
+
+# gcp-service-account — Trivy SECRET rule, FALSE POSITIVE (#925).
+# This is an example GCP service-account literal baked into the agent's OWN
+# redaction-pattern file /app/hermes-agent/agent/redact_secret_sources.py:52
+# (upstream hermes-agent v0.23.6) so the redactor can recognize and scrub that
+# credential shape — there is nothing to rotate; it is not a real credential.
+# The `trivyignores: .trivyignore` input is Trivy's `--ignorefile`, which matches
+# secret rule IDs, and `ignore-unfixed` does NOT cover secret findings, so this
+# rule ID must be listed explicitly here. NOTE: a flat ignorefile has no path
+# scope, so this GLOBALLY suppresses the `gcp-service-account` secret rule for the
+# whole image. Follow-up: convert this to a path-scoped `.trivyignore.yaml` entry
+# that only waives line 52 of that one file. Tracking: #925.
+gcp-service-account

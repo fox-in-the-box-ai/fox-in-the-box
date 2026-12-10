@@ -9,6 +9,56 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-09
+
+The agent platform migration. This release re-anchors the bundled assistant runtime onto its new semantic-version line and rebuilds the container on Python 3.14 with the `uv` package manager, clearing a cluster of dependency advisories at their source instead of carrying them as deferred exceptions. The base image, build tool, and runtime line move together as one unit — a breaking change to the container's internal platform, which is why the version steps from the `0.7.x` line to `0.8.0` (pre-1.0 Semantic Versioning signals a breaking change with a minor bump). There are no changes to configuration keys or stored data; a clean reinstall is still recommended while the in-place upgrade path finishes validation.
+
+### Changed
+
+- The container image is now built on Python 3.14 (`python:3.14-slim`), up from Python 3.11. (#989)
+- The image's Python build moved from `pip` to `uv`. All runtime dependencies now resolve into a single virtual environment at `/app/hermes-agent/.venv`. (#989)
+- The bundled assistant runtime (hermes-agent) was re-anchored from the calendar-versioned `v2026.9.21` line to the semantic-version line `v0.23.6`. (#989)
+- The long-term-memory dependencies `mem0ai` (2.0.18) and `qdrant-client` (1.19.0) are now owned as first-class Fox pins installed into that same virtual environment, because upstream removed the `[mem0]` extra that previously supplied them. (#989)
+
+### Security
+
+- The `certifi`, `PyJWT`, `Pillow`, and `pyasn1` advisories carried as accepted-until-upstream in v0.7.73 are now remediated at their source: the `v0.23.6` runtime line resolves all four to fixed versions on Python 3.14, so the corresponding entries have been dropped from the image vulnerability gate's accept list. (#989)
+
+### Fixed
+
+- A fresh install now boots with the Fox persona instead of the upstream Hermes default. The new runtime line changed how the default `SOUL.md` is seeded, so the container entrypoint now seeds the Fox `SOUL.md` into the assistant's home directory on first run before the runtime loads, and never overwrites a customized one. A build made with the agent overlay disabled still boots vanilla Hermes. (#1031)
+- Long-term memory reports its status in the boot log again. The memory preflight had been running under the base system interpreter, which does not carry the runtime's dependencies, so the `memory:` boot line went silently missing after the migration; the preflight now runs under the bundled virtual environment. (#1031)
+- The "Add Custom Provider" option in Settings works again. The web UI now loads the `custom-providers.js` extension across the container and desktop install paths, matching the shipped image's script set. (#144)
+- Settings changes for Local AI fallback, the hostname prompt, the custom Ollama URL, and the Tailscale power-user flags persist again. The web UI's save step had been dropping these keys after the `v0.52.763` overlay re-anchor (shipped in v0.7.73) introduced an import-time allow-list that the Fox keys were never added to. (#1034)
+
+### Notes
+
+- The Fox-layer dependency install now runs against a committed lock used as an install constraint, so transitive dependencies can no longer float between builds — restoring reproducible builds after the move to `uv`. (#1028)
+- A small set of advisory exceptions remains in the image vulnerability gate for unrelated, non-runtime packages (pip's vendored `setuptools`, npm's vendored `node-tar`, and Tailscale's Go dependencies). These have no in-repo control point and are tracked for removal when their upstreams ship fixes. (#925)
+- The Linux `.deb` package and the `apt.foxinthebox.io` channel are deferred to v0.8.1. This release ships the container image and the macOS and Windows desktop builds; the `.deb`'s native install path needs the same Python 3.14 / `uv` migration the container received, and lands separately. (#989)
+
+## [0.7.73] — 2026-12-07
+
+### Changed
+
+- Re-anchored the bundled web UI overlay from upstream `v0.52.113` to `v0.52.763`. All static patches were regenerated against the new upstream tree and the runtime monkey-patches re-verified; the assistant runtime (agent) is unchanged. (#987, #1007)
+- Retired three overlay pieces now handled upstream or no longer needed: the `008-routes-colon-split` static patch (upstream fixed the model-id colon split in #6722), the `auth_body_drain` runtime shim (upstream now drains on `check_auth_or_close`), and `model-picker-filter.js` (the model-dropdown filter the upstream picker now covers, #304). (#1007)
+- Redesigned the custom-provider model-id parser so endpoint-style selectors (`custom:host:port`) resolve to the correct provider while colon-bearing model ids still parse — replacing the previous blind index-split that regressed endpoint-style custom providers. (#1007)
+
+### Fixed
+
+- A non-object or malformed JSON request body sent to an overlay POST endpoint (onboarding, custom-providers, and the other seven overlay routes) now returns a clean `400 {"error":"Request body must be a JSON object"}` instead of a `500`. Upstream `v0.52.763` tightened `read_body` to raise on a non-object body; the overlay's request-shape guard now distinguishes that from the body-size-limit error and only re-raises the latter. The 20 MB request-body cap is preserved — an oversized body still fails loud and drops the connection rather than being accepted. (#901)
+
+### Infrastructure
+
+- The PR end-to-end (Playwright) suite now runs against the candidate image built from the pull request (`:sha-<sha>`) rather than the previously released image, so a UI regression introduced by a PR is caught on that PR instead of after release. (#992, #1005)
+- The release pipeline now asserts, before publishing, that the artifact it is about to release was produced from the tagged commit (producer contract-assert gate). (#1006)
+
+### Security
+
+- Bumped two container Python dependencies to clear newly disclosed advisories: `oauthlib` 3.3.1 → 4.0.1 and `urllib3` 2.7.0 → 2.8.0.
+- Four further advisories (in `certifi`, `PyJWT`, `Pillow`, and `pyasn1`) are carried as accepted-until-upstream in the image vulnerability gate: these packages are pinned by the bundled assistant runtime at versions whose fixes are only available in the runtime's next major line, so they cannot be upgraded independently yet. Their exploitability on this single-user, local-first product is low to medium, and the planned runtime upgrade will clear them at the source. (#989)
+
 ## [0.7.72] — 2026-09-24
 
 ### Security

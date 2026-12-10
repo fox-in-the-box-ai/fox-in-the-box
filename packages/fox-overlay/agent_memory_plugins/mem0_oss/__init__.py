@@ -2131,12 +2131,25 @@ class Mem0OSSMemoryProvider(MemoryProvider):
 
     # -- Shutdown ----------------------------------------------------------
 
-    def on_memory_write(self, action: str, target: str, content: str) -> None:
+    def on_memory_write(
+        self,
+        action: str,
+        target: str,
+        content: str,
+        metadata: Optional[dict] = None,
+    ) -> None:
         """Mirror built-in memory tool writes into mem0 store.
 
         Called by the framework whenever the agent uses the builtin memory tool,
         so writes go to mem0 automatically without the agent needing to call
         mem0_oss_add explicitly.
+
+        ``metadata`` (#999): agent v0.23.6's memory-provider framework introspects
+        this signature and, because ``metadata`` is present, passes the already
+        redacted provenance dict (``old_text`` etc.) by keyword. Default ``None``
+        keeps the method callable from any legacy/positional caller. The
+        caller's keys are merged UNDER Fox's own ``source``/``target`` so Fox's
+        provenance always wins and a caller can never overwrite them.
         """
         if action != "add" or not (content or "").strip():
             return
@@ -2146,11 +2159,13 @@ class Mem0OSSMemoryProvider(MemoryProvider):
         def _write():
             try:
                 mem = self._get_memory()
+                _md = dict(metadata) if isinstance(metadata, dict) else {}
+                _md.update({"source": "hermes_memory_tool", "target": target})
                 mem.add(
                     messages=[{"role": "user", "content": content.strip()}],
                     user_id=self._user_id,
                     infer=False,
-                    metadata={"source": "hermes_memory_tool", "target": target},
+                    metadata=_md,
                 )
             except MemoryUnavailable as exc:
                 _write_state("error" if exc.severity == "error" else "off", exc.reason)

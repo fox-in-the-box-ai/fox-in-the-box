@@ -37,6 +37,7 @@
  *      :stable >= v0.7.20.
  */
 import { test, expect, request } from '@playwright/test';
+import type { APIRequestContext } from '@playwright/test';
 
 test.describe('Phase 1 — wizard local-fallback API surface', () => {
   test('POST /api/local-fallback/enable returns JSON with the wizard-required fields', async ({
@@ -97,34 +98,63 @@ test.describe('Phase 1 — wizard local-fallback API surface', () => {
   });
 });
 
-// Hooks landed in v0.7.29 but CI :stable is pre-v0.7.29 — /test/inject-failure
-// returns 404 on current :stable. Unskip once :stable advances to v0.7.29+.
-test.describe.skip('Phase 1 — #336 local-fallback error UX (unskip when :stable >= v0.7.29)', () => {
-  test('enable() failure response includes a non-empty `error` string', async ({ baseURL }) => {
-    const api = await request.newContext({ baseURL });
-    // Reset state first, then arm the failure injection.
-    await api.post('/test/reset');
+// Unskipped for #992: the /test/inject-failure hook landed in v0.7.29 and the
+// candidate image (v0.7.73) registers it (enable() returns the injected kind in
+// its `error`/`errors` fields). The chicken-and-egg against a pre-v0.7.29
+// :stable is resolved.
+// #336 error-UX runs under fullyParallel against one shared container, and
+// /test/inject-failure sets a process-global that a CONCURRENT /test/reset from
+// any of the other reset-calling specs clears between our inject and our enable.
+// Same race class as #779/#809 — reuse that fix's shape: re-inject before each
+// bounded attempt and stop as soon as the enable response reflects our injection.
+// A genuinely broken enable still fails the caller's assertion after the bounded
+// attempts (no masking). Test-harness-only: touches no overlay production code and
+// keeps these tests in the required smoke project (the PR explains why this is
+// used over a dedicated serial project — Playwright `workers` is global, not
+// per-project).
+const INJECT_ATTEMPTS = 6;
+const INJECT_BACKOFF_MS = 400;
+const injectSleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function enableWithInjectedFailure(
+  api: APIRequestContext,
+  kind: string,
+): Promise<Record<string, unknown>> {
+  let body: Record<string, unknown> = {};
+  for (let attempt = 0; attempt < INJECT_ATTEMPTS; attempt++) {
     const injectRes = await api.post('/test/inject-failure', {
-      data: { target: 'local_fallback.enable', kind: 'supervisor-unavailable' },
+      data: { target: 'local_fallback.enable', kind },
     });
     expect(
       injectRes.status(),
       '/test/inject-failure must return 200 — FITB_TEST_MODE=1 is required in CI.',
     ).toBe(200);
-    const injectBody = await injectRes.json();
-    expect(injectBody.ok, '/test/inject-failure response must be ok:true').toBe(true);
 
     const res = await api.post('/api/local-fallback/enable', { data: {} });
-    const body = await res.json();
+    body = await res.json();
+    if (typeof body.error === 'string' && body.error.includes(kind)) break;
+    if (attempt < INJECT_ATTEMPTS - 1) {
+      await injectSleep(INJECT_BACKOFF_MS * (attempt + 1));
+    }
+  }
+  return body;
+}
+
+test.describe('Phase 1 — #336 local-fallback error UX', () => {
+  test('enable() failure response includes a non-empty `error` string', async ({ baseURL }) => {
+    const api = await request.newContext({ baseURL });
+    await api.post('/test/reset');
+
+    const body = await enableWithInjectedFailure(api, 'supervisor-unavailable');
 
     expect(
       typeof body.error,
       'failure response must include a string `error` field — the whole point of #336 is to ' +
         'replace "unknown error" with a real diagnostic.',
     ).toBe('string');
-    expect(body.error.length, 'error must not be empty').toBeGreaterThan(0);
+    expect((body.error as string).length, 'error must not be empty').toBeGreaterThan(0);
     expect(
-      body.error.toLowerCase(),
+      (body.error as string).toLowerCase(),
       'server must not return the literal "unknown error" string — that is the pre-#336 bug.',
     ).not.toContain('unknown error');
 
@@ -135,12 +165,8 @@ test.describe.skip('Phase 1 — #336 local-fallback error UX (unskip when :stabl
   test('enable() failure response error matches the injected kind', async ({ baseURL }) => {
     const api = await request.newContext({ baseURL });
     await api.post('/test/reset');
-    await api.post('/test/inject-failure', {
-      data: { target: 'local_fallback.enable', kind: 'supervisor-unavailable' },
-    });
 
-    const res = await api.post('/api/local-fallback/enable', { data: {} });
-    const body = await res.json();
+    const body = await enableWithInjectedFailure(api, 'supervisor-unavailable');
 
     expect(
       body.error,

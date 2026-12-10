@@ -50,6 +50,11 @@ v0.52.0:
 * ``_SETTINGS_DEFAULTS`` gains 9 Fox keys (local_fallback_enabled,
   hostname_prompted, 6 Tailscale flags, ollama_custom_url).
 * ``_SETTINGS_BOOL_KEYS`` gains 4 Fox keys (the bool ones above).
+* ``_SETTINGS_ALLOWED_KEYS`` gains the 9 Fox keys. The v0.52.763
+  re-anchor precomputes this allow-list at import time and
+  ``save_settings()`` persists only keys in it; without this the Fox
+  keys land in ``_SETTINGS_DEFAULTS`` but not the allow-list and every
+  Fox-key write is silently dropped (#1034).
 
 ### Function patches
 
@@ -68,6 +73,8 @@ v0.52.0:
 * ``inspect.signature`` self-check on patched functions
 * Anchor self-check via ``substitute_function``
 * Per-patch sentinels + module-attribute flag for dict/set additions
+* Fail-loud post-additions check that every Fox key reached the
+  ``save_settings`` allow-list / bool-key gate (#1034)
 """
 import inspect
 import logging
@@ -280,11 +287,36 @@ def apply() -> None:
         for key, value in _FOX_DEFAULTS.items():
             _u._SETTINGS_DEFAULTS.setdefault(key, value)
         _u._SETTINGS_BOOL_KEYS.update(_FOX_BOOL_KEYS)
+        # v0.52.763 re-anchor (#1034): save_settings() now persists ONLY keys
+        # in the precomputed _SETTINGS_ALLOWED_KEYS (built at import from a
+        # snapshot of _SETTINGS_DEFAULTS, minus a small exclusion set that holds
+        # no Fox key). Our setdefault() additions land after import, so without
+        # this the 9 Fox keys are in _SETTINGS_DEFAULTS but not the allow-list
+        # and every Fox-key write is silently dropped.
+        _u._SETTINGS_ALLOWED_KEYS.update(_FOX_DEFAULTS.keys())
         setattr(_u, _MODULE_DEFAULTS_FLAG, True)
         _log.info(
             "[fox-overlay] api.config _SETTINGS_DEFAULTS gained %d keys; "
-            "_SETTINGS_BOOL_KEYS gained %d keys",
-            len(_FOX_DEFAULTS), len(_FOX_BOOL_KEYS),
+            "_SETTINGS_BOOL_KEYS gained %d keys; "
+            "_SETTINGS_ALLOWED_KEYS gained %d keys",
+            len(_FOX_DEFAULTS), len(_FOX_BOOL_KEYS), len(_FOX_DEFAULTS),
+        )
+
+    # ── Fail-loud post-additions invariant (§19.4.3) ──────────────────
+    # Enforce that every Fox key reached the save_settings gate: in the
+    # allow-list, and — for the bool ones — in the bool-key set. A future
+    # upstream re-anchor that adds yet another gate must trip this at boot
+    # rather than silently re-breaking settings persistence (#1034).
+    _missing_allowed = sorted(k for k in _FOX_DEFAULTS if k not in _u._SETTINGS_ALLOWED_KEYS)
+    _missing_bool = sorted(k for k in _FOX_BOOL_KEYS if k not in _u._SETTINGS_BOOL_KEYS)
+    if _missing_allowed or _missing_bool:
+        raise AssertionError(
+            "[fox-overlay] config patch: Fox settings keys did not reach the "
+            "save_settings gate — they would be silently dropped on save.\n"
+            "  missing from _SETTINGS_ALLOWED_KEYS: %s\n"
+            "  missing from _SETTINGS_BOOL_KEYS:    %s\n"
+            "Add them in the module-additions block of "
+            "fox_overlay/webui_patches/config.py." % (_missing_allowed, _missing_bool)
         )
 
     # ── Patch _refresh_config_cache: add in-memory models-cache eviction ─
@@ -301,9 +333,9 @@ def apply() -> None:
                 "    if config_path is None:\n",
             ),
             (
-                "    if _old_cfg_mtime != 0.0:\n"
+                "    if _old_cfg_mtime != 0.0 and _old_cfg_path == config_path:\n"
                 "        _delete_models_cache_on_disk()\n",
-                "    if _old_cfg_mtime != 0.0:\n"
+                "    if _old_cfg_mtime != 0.0 and _old_cfg_path == config_path:\n"
                 "        _delete_models_cache_on_disk()\n"
                 "        # Fox #138: evict in-memory cache too — same gating as\n"
                 "        # on-disk delete (only on actual changes, not first load).\n"

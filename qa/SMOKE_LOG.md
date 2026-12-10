@@ -25,6 +25,84 @@ Skipped sections are OK as long as they're explicitly noted with reason. Empty e
 
 ---
 
+## v0.8.0 — 2026-12-09 (DV — agent platform migration #989: Python 3.11→3.14, pip→uv, hermes-agent v2026.9.21→v0.23.6; [mem0] re-own mem0ai 2.0.18/qdrant-client 1.19.0. BREAKING internal-platform change → minor bump off the v0.7.x line)
+
+Full multi-agent container smoke (4 QA agents: runtime / webUI / memory / Section-F chat) on the real migrated image, per the memory HARD GATE (this cycle DOES change the agent + memory subsystem, unlike the v0.7.73 webui-only re-anchor). Candidate = `ghcr.io/fox-in-the-box-ai/cloud:latest` **`dev-8110522`** (digest `sha256:89f48ed…`), the fixed image after PR #1033. The smoke CAUGHT 4 regressions on the pre-fix image (`dev-a703789`) that CI's stubbed self-test could not — all fixed in #1033 and re-smoked GREEN on `dev-8110522`. Fresh container per run (`--cap-add NET_ADMIN --device /dev/net/tun`, port 8788, named volume); HERMES_HOME=/data/data/hermes. Real paid-provider round-trip remains a documented-skip (no key; precedent v0.7.60–73).
+
+- [x] 1. Boot + `/health` + runtime identity (LIVE) — fresh container boots `/health` 200 `{"status":"ok"}` in ~14–20s; HEALTHCHECK healthy; Python **3.14.10** on Debian 13; venv `/app/hermes-agent/.venv` resolves ruamel/httpx/protobuf/mem0ai/qdrant/supervisor/posthog; pins **posthog 8.15.1 / mem0ai 2.0.18 / qdrant-client 1.19.0**. supervisord all core RUNNING (embed-server/hermes-gateway/hermes-webui/qdrant/tailscaled/ts-operator-watchdog); llama-server STOPPED (on-demand); mem0-migrate EXITED(0). No boot-brick (PID1 = venv supervisord; 3 venv program PATHs). arm64 libggml flavors (no x86).
+- [x] 2. SOUL persona (LIVE — was BROKEN pre-fix, FIXED #1031/#1033) — `/data/data/hermes/SOUL.md` carries the Fox persona; boot log `[entrypoint] seeded Fox SOUL.md -> /data/data/hermes/SOUL.md`. (Pre-fix: agent IDed as upstream Hermes — dead `docker/SOUL.md` anchor under v0.23.6's in-code seed.)
+- [x] 3. Memory preflight clean boot (LIVE — was BROKEN pre-fix, FIXED #1031/#1033) — 0 `ruamel` tracebacks; `memory: OFF — …finish onboarding…` status line emits (M1/M4 contract restored). Pre-fix: `ModuleNotFoundError: ruamel` every boot (entrypoint bare `python3`).
+- [x] 4. Memory HARD GATE subsystem (LIVE) — mem0 preflight single `memory:` line + state.json seeded; embed-server :8644 real **768-dim** embedding; Qdrant server-mode RUNNING + `:6333/readyz` ok; `/readyz` vector_store + memory components ok with reason; M3 embed-server stop→unreachable→start→recover 768-dim; M6 zero PostHog/telemetry (`MEM0_TELEMETRY=False` in gateway+embed process env). M5 idle-unload wired (`--sleep-idle-seconds 120`); warm-up path proven (~2s).
+- [x] 5. WebUI / overlay / onboarding (LIVE) — `/`→302 `/setup`; wizard structure + OpenRouter `sk-or-` input + skip footer; all 8 extension scripts incl **custom-providers.js injected** (was 7 pre-fix — "Add Custom Provider" UI restored #144/#1033) + fox-in-the-box.css + fonts/avatar (200, sha-matched); `<title>Fox in the box</title>`; #901 non-object body → 400 (not 500) on keep-alive/close/HTTP1.0, >20MB DoS cap preserved; #304 model-picker-filter.js absent; endpoints sweep 200; config.yaml/settings.json paths under /data.
+- [x] 6. Settings persistence across restart (LIVE — was BROKEN pre-fix, FIXED #1034/#1033) — `local_fallback_enabled` + `hostname_prompted` set → written to `/data/state/webui/settings.json` → survive `docker restart`. Allow-list now holds all 9 Fox keys (`_SETTINGS_ALLOWED_KEYS` update + fail-loud boot guard). Pre-fix: v0.52.763's precomputed allow-list silently dropped all 9 Fox keys (regression LIVE in shipped v0.7.73; founder chose RIDE v0.8.0).
+- [x] 7. Local-fallback keyless chat END-TO-END (LIVE — was BROKEN pre-fix, FIXED via #1034 chain) — enable → `local_fallback_enabled` persists → model downloads to 100% (`sha256_verified`) → auto-transitions downloading→warming→**Ready** with NO manual re-enable → llama-server RUNNING → direct `:8643` chat returns real `"PONG!"` from phi4-mini → gateway `get_fallback_endpoint()` returns the `:8643` endpoint (`is_enabled()` True). The full no-provider-key chat path works. Chat engine CLEARED under py3.14.
+- [x] 8. install.sh bash syntax + shellcheck (ubuntu 22.04 + 24.04) — bash -n clean, shellcheck -S error clean.
+- [ ] 9. Real authenticated paid-provider round-trip (OpenRouter/Anthropic/etc.) — documented-skip (no key; precedent v0.7.60–73). Provider plumbing (settings save+persist, gateway config path, model list) verified structurally.
+
+### Founder legs — CANNOT be cleared in-session (human eyes / real hardware / secrets)
+
+- [ ] Real-provider-key chat on `:stable` (OpenRouter) end-to-end — needs a paid key.
+- [ ] Tailscale full lifecycle (Section E) — needs a real tailnet account.
+- [ ] Desktop installers (Section K) — `.deb`/DMG/exe only build at the tag (`release.yml`); real Debian/Ubuntu + macOS + Windows install smoke. **H-DEB OUTSTANDING since v0.7.71.**
+- [ ] Visual branding/wizard sweep in a browser.
+
+Findings:
+
+- 4 regressions caught by this smoke, all FIXED in **PR #1033** (squash `81105227`, Closes #1031/#1034) and re-smoked GREEN on `dev-8110522`: (1) Fox persona dead anchor; (2) entrypoint memory-preflight ruamel crash; (3) custom-providers.js not injected (pre-existing, also v0.7.73); (4) settings persistence for all 9 Fox keys (regression from the v0.52.763 webui re-anchor, LIVE in shipped v0.7.73). Plus 2 CI-era fixes folded earlier: ruamel in the Image self-test (#1026) and the posthog float / Fox-layer lock constraint (#1029/#1028).
+- First Section-F re-smoke pass was a FALSE NEGATIVE (local docker-cache race — tested stale `dev-a703789`); GHCR `:latest` independently confirmed `dev-8110522` with the fixes; digest-pinned re-run PASSED. Not a GHCR/publish problem.
+
+Action items:
+
+- #1035 — local-fallback does not auto-resume after container restart (NEW enhancement surfaced by the #1034 persistence fix; live sessions unaffected). Non-blocking.
+- #1032 — single-source the extension-script list + bats drift assertion + delete the dead committed `supervisord.conf`.
+- #1030 — stale orphaned `tests/integration/test_task03_integration_files.py` (unrun).
+- #925 — re-baseline `.trivyignore` (the 4 accept-until-#989 clusters dropped this release).
+- H-DEB — desktop real-hardware install smoke (founder hardware), carried from v0.7.71.
+
+---
+
+## v0.7.73 — 2026-12-07 (DV — WebUI overlay re-anchor v0.52.113 → v0.52.763 (Track A PR-1 #1007/#987): static patches re-anchored, 008-routes-colon-split DROPPED (upstream #6722), auth_body_drain RETIRED (upstream check_auth_or_close), 007-ui-js redesigned for @custom:host:port, model-picker-filter.js #304 retired, Bedrock creds redesign #010)
+
+WebUI re-anchor container smoke (**memory hard-gate NOT triggered — webui-only re-anchor**; agent stays v2026.9.21 and the mem0/embed-server/provider-resolution/`/readyz`-memory subsystem is unchanged, so no memory HARD GATE applies per docs/RELEASE_WORKFLOW.md; a real-container webui functional smoke is required before tag). Container/overlay-only release — no desktop code. Agent v2026.9.21 UNCHANGED; webui **v0.52.113 → v0.52.763**. requirements.lock untouched (webui requirements.txt byte-identical between the two tags).
+
+**Candidate acquisition (correction to the runbook note):** the Phase-4 brief pointed at `:dev` as "built from main after the PR-1 merge", but per `.github/workflows/build-container.yml` **`:dev` is the PR tag (mutable, last written by whichever PR built last) and main pushes tag `:latest`** (`:stable` only moves on `bump(upstream):` or a release tag). A stale pre-re-anchor `:dev` bakes webui v0.52.113 (patch 008 still in `series`, `auth_body_drain.py` still baked). Smoke the post-merge main image at **`:latest`** (or the tag-build image), NOT `:dev`.
+
+Each scenario ran on a FRESH container (`--cap-add NET_ADMIN --device /dev/net/tun -e FITB_TEST_MODE=1 -p 8787:8787`); webui health/readyz/API on :8787, HERMES_HOME=/data/data/hermes, hermes.env at /data/config/hermes.env. mem0 is disabled by default in this image (MEM0_OSS_DISABLED=1). Real authenticated provider round-trip with a paid key remains a documented-skip (no key; precedent v0.7.60–72) and is out of this webui-only blast radius.
+
+- [x] 1. Boot + `/health` (LIVE) — fresh container boots to `/health` 200 `{"status":"ok"}` in **~8s** (well under the 45s warn / 90s fail gate); docker HEALTHCHECK reached **healthy**; `State=running Exit=0 Restarts=0 OOM=false` held across the full run. Core services RUNNING; llama-server STOPPED (on-demand); mem0-migrate EXITED (one-shot). No brick.
+- [x] 2. `/readyz` schema + strict-AND (LIVE) — exact five-key schema `{agent_runtime, config_loaded, http_server, memory, vector_store}`, each `ok` a bool, `ready` a bool; strict-AND holds (all(checks.ok) == ready). Degraded no-provider state correct.
+- [x] 3a. Onboarding redirect + welcome (LIVE) — fresh `GET /` → **302 `/setup`** (003-onboarding-redirect re-anchor OK across upstream's `fold_api_path`/`check_auth_or_close` churn); `GET /api/setup/welcome` → 200 `{text:…}`.
+- [x] 3b. Onboarding happy path + #899 0600 (LIVE) — `POST /api/setup/openrouter {"key":"<stub>"}` → **200 `{ok:true}`**; `/data/config/hermes.env` written with **perms 600, owner foxinthebox, exactly 1 `OPENROUTER_API_KEY=` line, 0 injected lines**. `complete`/`skip` → 200; post-complete `GET /` → **200**.
+- [x] 3c. **#899/#901 non-object body → clean 400 (LIVE — PASS; #1015 re-verified):** The v0.52.763 `read_body` raise-on-non-object regression (former Row-3c BLOCKING 500) is FIXED by **#1015** (merged main @ `cc1977c`). `POST /api/setup/openrouter` with `["x"]`, `42`, `"astring"`, `null`, and a malformed-JSON body each returns **HTTP 400 `{"error":"Request body must be a JSON object"}`** — NOT 500 — on ALL THREE client modes: keep-alive HTTP/1.1, `Connection: close`, AND HTTP/1.0 (the exact `close_connection`-preset case the review caught the first fix attempt 500ing). A second overlay route, `POST /api/settings/custom-providers`, returns 400 for the same five bodies confirming the shared guard covers all **9 overlay POST endpoints**. **0 tracebacks across the 20 shape probes** (vs the pre-#1015 7×500). **DoS cap PRESERVED:** oversized declared `Content-Length` re-raises → 500 (not 400) and a real >20 MB body drops the connection — the 20 MB cap (`MAX_BODY_BYTES=20971520`) is intact. In-container unit re-run of the shipped guard against the shipped real `read_body`: **17/17 pass**. Container stayed healthy across the probe run.
+- [x] 4. Branding injection + assets (LIVE, asset-level) — served `/` injects `extensions/fox-overlay.js` (200) and `extensions/fox-in-the-box.css` (200, 31KB); avatar asset → 200; `<title>Fox in the box</title>`; favicons referenced. **model-picker-filter.js NOT injected (0 refs, file absent)** — #304 retirement confirmed at served-asset level. Visual rendering deferred to founder (below).
+- [x] 5. SEC-3 streaming no-new-failover (CODE-VERIFIED) — the exception-path silent-failover splice re-anchors immediately BEFORE upstream's new `if _exc_is_compression_snapshot_stale:` branch, gated by `local_fallback.should_failover(err_str, None)`; a snapshot-stale exception does NOT trigger Fox failover (none of `_FAILOVER_ERROR_SUBSTRINGS` match "snapshot"/"stale"/"compression"). Failover logic unchanged.
+- [x] 6. 007 endpoint-style `@custom:host:port` resolution (CODE-VERIFIED; live e2e → #1010) — `_providerFromModelValue` implements the non-greedy `@custom:` carve-out; endpoint-style `custom:host:port` slugs preserved while colon-bearing model ids still parse. Browser/behavioral coverage landed in **#1010** (merged).
+- [ ] 7. Real authenticated provider round-trip with a paid key — documented-skip (no key; precedent v0.7.60–72). Out of this webui-only re-anchor's blast radius.
+
+### Founder visual-QA + hardware checklist (CANNOT be cleared from the container — needs human eyes / real hardware)
+
+- [ ] Model-dropdown on a fresh 1-provider install — NO dozens of models, and **NO stray "Show all models" text** (confirm the rendered dropdown visually).
+- [ ] #344 model auto-preselect (single provider → model preselected, no empty picker).
+- [ ] Avatar render (fox_avatar_cropped.jpg displays in chat).
+- [ ] Empty-state glow / fox branding renders correctly.
+- [ ] Wizard full flow end-to-end in a browser (welcome → OpenRouter key → complete/skip), visually.
+- [ ] Branding sweep (title, favicon, bot name "Fox", colors, fox-in-the-box.css) across chat + settings surfaces.
+- [ ] **.deb / DMG / exe real-hardware install smoke — H-DEB OUTSTANDING since v0.7.71** (no desktop code changed this cycle, but the desktop-packaged webui should boot-smoke on real Debian/Ubuntu + macOS + Windows hardware).
+
+Findings:
+
+- **RESOLVED (row 3c): the #901/#899 non-object-body regression is FIXED by #1015 (merged main @ `cc1977c`).** The message-discriminator `require_object_body` re-raises only the DoS `ValueError`s (socket-drop preserved) and returns a clean 400 for every other request-shape `ValueError`. Verified LIVE on the post-#1015 candidate AND at the unit level (17/17). The regression-lock tests in `packages/fox-overlay/tests/test_body_shape.py` prevent a silent reopen on the next pin bump.
+- Non-blocking: happy-path onboarding, 0600 key write, complete/skip, redirect, branding-asset injection, model-picker-filter.js retirement, SEC-3 no-new-failover, and 007 host:port carve-out all PASS. Container healthy throughout (0 restarts).
+
+Action items:
+
+1. ~~Fix the #899/#901 read_body-raises regression~~ — **DONE: #1015 merged.** **RELEASE GATE (candidate-image):** confirm the PUBLISHED `:latest` (and the tag build / `:stable`) carries `cc1977c` (the message-discriminator guard) before/at tag — do NOT ship a stale pre-#1015 image.
+2. ~~Land #1010 e2e (wizard-OpenRouter, 007 custom-provider, unskips)~~ — **DONE: #1010 merged.**
+3. Founder visual-QA sweep + H-DEB real-hardware install smoke (outstanding since v0.7.71).
+4. Real-provider authenticated round-trip at release-time on the published image (row 7), as each cycle.
+
+---
+
 ## v0.7.72 — 2026-09-24 (DV — R6 supply-chain & release-pipeline integrity: anyio 4.14.0→4.14.2 CRITICAL #897a, release-time Trivy digest gate #897b, setuptools floor + npm bundled-dep bump + accept-until-upstream ignores #897c, SBOM-by-digest #898)
 
 Release-gate + memory container smoke (memoryHardGate=TRUE — R6 rebuilds the container image; #897a bumps anyio, a gateway async-backend dep. The npm dep bump is memory-orthogonal, but the image changed, so the memory HARD GATE was re-run per the release runbook). Container/overlay-only release — no desktop code. Validated by an independent Phase-4 container QA against the PR #924 `:dev` image (arm64 variant, pulled digest sha256:d214f37de954…db665bda, version.txt `dev-a461157` = CI merge build of PR #924 head 0f2517b; remediation confirmed baked by the actual dep versions in row 0). Each scenario ran on a FRESH container (--cap-add NET_ADMIN --device /dev/net/tun -p 8787:8787, log-capped 20m×2); webui health/readyz on :8787. Real authenticated provider round-trip with a paid key remains a documented-skip (no key; precedent v0.7.60/63/64/65/66/67/68/69/70/71).
