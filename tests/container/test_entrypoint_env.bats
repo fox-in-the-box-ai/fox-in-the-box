@@ -144,3 +144,73 @@ INSTALL_CORE="$BATS_TEST_DIRNAME/../../packages/install-core/install-core.sh"
   run grep -F 'venv_bin="$app/hermes-agent/.venv/bin"' "$INSTALL_CORE"
   [ "$status" -eq 0 ]
 }
+
+# ---------------------------------------------------------------------------
+# #1045(B): fail-loud Fox SOUL seed. With the agent overlay enabled the Fox
+# SOUL.md MUST be baked into the image; a missing source is a broken build, not
+# a reason to silently seed nothing and serve a vanilla persona. The seed stays
+# seed-if-absent so a user-customized SOUL is never clobbered.
+# ---------------------------------------------------------------------------
+
+@test "#1045(B) source-text: entrypoint aborts when the SOUL source is missing (overlay enabled)" {
+  run grep -F 'ERROR: Fox SOUL.md missing at $_fox_soul_src' "$ENTRYPOINT"
+  [ "$status" -eq 0 ]
+}
+
+@test "#1045(B) source-text: SOUL seed stays seed-if-absent (never clobbers a user SOUL)" {
+  run grep -F 'if [ ! -f "$_fox_soul_dest" ]; then' "$ENTRYPOINT"
+  [ "$status" -eq 0 ]
+}
+
+# Mirrors the entrypoint's §4 SOUL-seed stanza (minus the chown, which needs
+# root). Plain if/exit logic — no bash>=4 dependency, so it runs everywhere.
+_seed_soul() {
+  local _fox_soul_src="$1"
+  local _fox_soul_dest="$2"
+  if [ "${FITB_DISABLE_AGENT_OVERLAY:-0}" != "1" ]; then
+    if [ ! -f "$_fox_soul_src" ]; then
+      echo "[entrypoint] ERROR: Fox SOUL.md missing at $_fox_soul_src — agent overlay enabled but image build is broken." >&2
+      exit 1
+    fi
+    if [ ! -f "$_fox_soul_dest" ]; then
+      mkdir -p "$(dirname "$_fox_soul_dest")"
+      cp "$_fox_soul_src" "$_fox_soul_dest"
+      echo "[entrypoint] seeded Fox SOUL.md -> $_fox_soul_dest"
+    fi
+  else
+    echo "[entrypoint] skipping Fox SOUL seed (agent overlay disabled)"
+  fi
+}
+
+@test "#1045(B) behavioral: missing SOUL src + overlay enabled aborts boot (exit 1)" {
+  run bash -c 'set -euo pipefail; '"$(declare -f _seed_soul)"'; unset FITB_DISABLE_AGENT_OVERLAY; _seed_soul "/nonexistent/SOUL.md" "'"$BATS_TEST_TMPDIR"'/dest.md"'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"ERROR: Fox SOUL.md missing"* ]]
+}
+
+@test "#1045(B) behavioral: FITB_DISABLE_AGENT_OVERLAY=1 is a no-op even with no SOUL src" {
+  run bash -c 'set -euo pipefail; '"$(declare -f _seed_soul)"'; export FITB_DISABLE_AGENT_OVERLAY=1; _seed_soul "/nonexistent/SOUL.md" "'"$BATS_TEST_TMPDIR"'/dest.md"'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"skipping Fox SOUL seed"* ]]
+}
+
+@test "#1045(B) behavioral: present src + absent dest seeds the persona" {
+  local src="$BATS_TEST_TMPDIR/src.md"
+  local dest="$BATS_TEST_TMPDIR/dest.md"
+  printf 'fox soul\n' > "$src"
+  run bash -c 'set -euo pipefail; '"$(declare -f _seed_soul)"'; unset FITB_DISABLE_AGENT_OVERLAY; _seed_soul "'"$src"'" "'"$dest"'"'
+  [ "$status" -eq 0 ]
+  [ -f "$dest" ]
+  [[ "$output" == *"seeded Fox SOUL.md"* ]]
+}
+
+@test "#1045(B) behavioral: existing (user) dest is never clobbered" {
+  local src="$BATS_TEST_TMPDIR/src.md"
+  local dest="$BATS_TEST_TMPDIR/dest.md"
+  printf 'fox soul\n' > "$src"
+  printf 'user soul\n' > "$dest"
+  run bash -c 'set -euo pipefail; '"$(declare -f _seed_soul)"'; unset FITB_DISABLE_AGENT_OVERLAY; _seed_soul "'"$src"'" "'"$dest"'"'
+  [ "$status" -eq 0 ]
+  run cat "$dest"
+  [ "$output" = "user soul" ]
+}

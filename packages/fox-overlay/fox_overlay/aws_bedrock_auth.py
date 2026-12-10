@@ -28,6 +28,7 @@ finer-grained method name. The security behaviour is unchanged.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 from typing import Any, Dict, Optional
@@ -54,6 +55,21 @@ def apply_bedrock_adapter_patches() -> None:
 
     if getattr(ba, _ADAPTER_SENTINEL, False):
         return
+
+    # Fail loud on upstream drift (§19.4 invariant 3): the gate works by
+    # FORWARDING instance_metadata=False to turn boto3's EC2 IMDS leg off. If a
+    # future hermes-agent bump drops that keyword, the gate would silently fail
+    # OPEN — IMDS instance-role creds re-accepted as authenticated Bedrock. The
+    # Bedrock patch wraps (does not source-substitute) its target, so no
+    # AssertionError would otherwise fire; this signature check is its drift
+    # signal, surfacing as a boot-refusing error via bootstrap_for_gateway().
+    _resolve_params = inspect.signature(ba.resolve_aws_auth_env_var).parameters
+    assert "instance_metadata" in _resolve_params, (
+        "agent.bedrock_adapter.resolve_aws_auth_env_var lost its "
+        "'instance_metadata' keyword — the Fox IMDS gate can no longer disable "
+        "the EC2 metadata leg. Re-anchor the Bedrock overlay against the pinned "
+        "hermes-agent."
+    )
 
     _orig_resolve = ba.resolve_aws_auth_env_var
 

@@ -130,6 +130,32 @@ def test_caller_instance_metadata_false_is_honored_over_opt_in(monkeypatch):
     assert calls == [False]
 
 
+def test_resolver_without_instance_metadata_kwarg_refuses_patch(monkeypatch):
+    """#1045(C): the gate disables boto3's EC2 IMDS leg by FORWARDING
+    ``instance_metadata=False``. The Bedrock patch wraps (does not source-
+    substitute), so a future hermes-agent bump that drops that native keyword
+    raises no AssertionError on its own — the gate would silently fail OPEN.
+    ``apply_bedrock_adapter_patches`` must fail loud instead."""
+
+    def resolve_aws_auth_env_var(env=None):  # NOTE: no instance_metadata kwarg
+        return "iam-role"
+
+    def has_aws_credentials(env=None):
+        return True
+
+    adapter = ModuleType("agent.bedrock_adapter")
+    adapter.resolve_aws_auth_env_var = resolve_aws_auth_env_var
+    adapter.has_aws_credentials = has_aws_credentials
+
+    agent_pkg = ModuleType("agent")
+    agent_pkg.bedrock_adapter = adapter
+    monkeypatch.setitem(sys.modules, "agent", agent_pkg)
+    monkeypatch.setitem(sys.modules, "agent.bedrock_adapter", adapter)
+
+    with pytest.raises(AssertionError, match="instance_metadata"):
+        gate.apply_bedrock_adapter_patches()
+
+
 def test_normalize_bedrock_provider_strips_oauth():
     from fox_overlay.webui_patches.providers import _normalize_bedrock_provider
 
