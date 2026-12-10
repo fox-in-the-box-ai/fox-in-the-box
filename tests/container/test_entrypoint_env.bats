@@ -146,6 +146,34 @@ INSTALL_CORE="$BATS_TEST_DIRNAME/../../packages/install-core/install-core.sh"
 }
 
 # ---------------------------------------------------------------------------
+# Memory-preflight boot-brick gate (#1048): the entrypoint runs the mem0_oss
+# preflight at boot. Under the uv migration it MUST invoke the uv-venv
+# interpreter (/app/hermes-agent/.venv/bin/python3) — a bare `python3` would
+# resolve to the base interpreter with zero Fox deps, so the preflight import
+# fails and memory silently never seeds its state.json. Same class as the
+# supervisord-program gate above.
+# ---------------------------------------------------------------------------
+
+@test "#1048 preflight: entrypoint builds _preflight_cmd with the uv-venv python3" {
+  # _preflight_cmd is `env`-continued across several lines (~285-287), so join
+  # line-continuations first (same trick as the supervisor-install gate above),
+  # then assert the preflight invocation resolves python from the uv venv.
+  local joined="$BATS_TEST_TMPDIR/entrypoint.joined"
+  awk '{while(sub(/\\[[:space:]]*$/,"")){getline nxt; $0=$0" "nxt} print}' "$ENTRYPOINT" > "$joined"
+  run grep -F '/app/hermes-agent/.venv/bin/python3 -m plugins.memory.mem0_oss.preflight' "$joined"
+  [ "$status" -eq 0 ]
+}
+
+@test "#1048 preflight: no bare 'python3 -m ...preflight' bypasses the uv venv" {
+  # A whitespace-prefixed python/python3 (i.e. NOT the .venv/bin path, whose
+  # python3 is slash-prefixed) is the boot-brick regression form.
+  local joined="$BATS_TEST_TMPDIR/entrypoint.joined"
+  awk '{while(sub(/\\[[:space:]]*$/,"")){getline nxt; $0=$0" "nxt} print}' "$ENTRYPOINT" > "$joined"
+  run grep -nE '[[:space:]]python3? -m plugins\.memory\.mem0_oss\.preflight' "$joined"
+  [ "$status" -ne 0 ]
+}
+
+# ---------------------------------------------------------------------------
 # #1045(B): fail-loud Fox SOUL seed. With the agent overlay enabled the Fox
 # SOUL.md MUST be baked into the image; a missing source is a broken build, not
 # a reason to silently seed nothing and serve a vanilla persona. The seed stays
