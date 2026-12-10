@@ -93,25 +93,8 @@ CVE-2026-140252
 CVE-2026-140118
 CVE-2026-140119
 
-# hermes-agent CVE-2026-53869 — PyPI-source FALSE POSITIVE (#925).
-# Trivy matches hermes-agent's PyPI METADATA version, which the editable (uv)
-# install reports as `0.0.0`, so the advisory's affected-range match fires on a
-# placeholder version. The image actually ships hermes-agent v0.23.6 (the #989
-# platform migration, confirmed live in the v0.8.0 qa/SMOKE_LOG.md), which is far
-# above the advisory's "fixed 0.16.0" — so this is an advisory-range match on
-# `0.0.0`, a false positive, not a live exposure. Expiry: drop when the editable
-# install stamps a real version, or at the #925 re-baseline.
-CVE-2026-53869
-
-# gcp-service-account — Trivy SECRET rule, FALSE POSITIVE (#925).
-# This is an example GCP service-account literal baked into the agent's OWN
-# redaction-pattern file /app/hermes-agent/agent/redact_secret_sources.py:52
-# (upstream hermes-agent v0.23.6) so the redactor can recognize and scrub that
-# credential shape — there is nothing to rotate; it is not a real credential.
-# The `trivyignores: .trivyignore` input is Trivy's `--ignorefile`, which matches
-# secret rule IDs, and `ignore-unfixed` does NOT cover secret findings, so this
-# rule ID must be listed explicitly here. NOTE: a flat ignorefile has no path
-# scope, so this GLOBALLY suppresses the `gcp-service-account` secret rule for the
-# whole image. Follow-up: convert this to a path-scoped `.trivyignore.yaml` entry
-# that only waives line 52 of that one file. Tracking: #925.
-gcp-service-account
+# NOTE (#925): hermes-agent CVE-2026-53869 (PyPI 0.0.0 placeholder FP) and the
+# gcp-service-account SECRET rule (example literal in the agent's own redaction
+# pattern file) moved to path-scoped entries in .trivyignore.yaml so they no
+# longer suppress the same finding image-wide. Both ignore files are passed to
+# the release gate via `trivyignores:` in release.yml.

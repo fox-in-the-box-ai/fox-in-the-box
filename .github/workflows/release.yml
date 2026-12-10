@@ -158,7 +158,10 @@ jobs:
           format: table
           severity: CRITICAL,HIGH
           ignore-unfixed: true
-          trivyignores: .trivyignore
+          # Flat .trivyignore = CVE-IDs with no path scope (vendored pip/npm
+          # copies, tailscale Go deps). .trivyignore.yaml = path-scoped true FPs
+          # (#925). Both are passed as Trivy --ignorefile.
+          trivyignores: .trivyignore,.trivyignore.yaml
           exit-code: 1
 
   # ── Producer contract-assert gate (#993) ───────────────────────────────────

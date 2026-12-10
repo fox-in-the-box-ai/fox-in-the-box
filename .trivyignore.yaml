@@ -1,0 +1,48 @@
+# Trivy path-scoped ignore list (#925).
+#
+# Companion to the flat `.trivyignore`. The flat file carries CVE-ID entries
+# that have no in-repo control point and no reasonable path scope (vendored-in-
+# pip / vendored-in-npm copies, tailscale Go deps). THIS file carries the
+# findings that are TRUE false positives tied to ONE specific file or package —
+# those must be scoped to that path so the suppression can never silently hide
+# the same finding elsewhere in the image.
+#
+# `trivyignores:` in .github/workflows/release.yml passes BOTH files to the
+# release gate. Review each entry on every release; drop it the moment the real
+# fix lands. Paths are matched against Trivy's reported target; confirm them
+# against a live image scan (the #1044 release-dryrun workflow) before relying
+# on this at release time.
+
+vulnerabilities:
+  # hermes-agent CVE-2026-53869 — PyPI-source FALSE POSITIVE (#925).
+  # Trivy matches hermes-agent's PyPI METADATA version, which the editable (uv)
+  # install reports as `0.0.0`, so the advisory's affected-range match fires on
+  # a placeholder version. The image actually ships hermes-agent v0.23.6 (the
+  # #989 platform migration, confirmed live in the v0.8.0 qa/SMOKE_LOG.md),
+  # which is far above the advisory's "fixed 0.16.0" — an advisory-range match
+  # on `0.0.0`, not a live exposure. Path-scoped to the hermes-agent install
+  # tree (was a blanket CVE-ID in the flat .trivyignore) so the same CVE on any
+  # OTHER package is never silently suppressed. Expiry: drop when the editable
+  # install stamps a real version, or at the #925 re-baseline.
+  - id: CVE-2026-53869
+    paths:
+      - "**/hermes-agent/**"
+    statement: >-
+      False positive: hermes-agent editable install reports PyPI METADATA
+      version 0.0.0; the image ships v0.23.6, above the advisory's fixed 0.16.0.
+
+secrets:
+  # gcp-service-account — Trivy SECRET rule, FALSE POSITIVE (#925).
+  # An example GCP service-account literal baked into the agent's OWN
+  # redaction-pattern file agent/redact_secret_sources.py (upstream hermes-agent
+  # v0.23.6) so the redactor can recognize and scrub that credential shape —
+  # there is nothing to rotate; it is not a real credential. `ignore-unfixed`
+  # does NOT cover secret findings, so the rule must be listed explicitly.
+  # Path-scoped to that one file (was a GLOBAL rule suppression in the flat
+  # .trivyignore, which waived `gcp-service-account` for the whole image).
+  - id: gcp-service-account
+    paths:
+      - "**/redact_secret_sources.py"
+    statement: >-
+      False positive: example GCP credential literal in hermes-agent's own
+      secret-redaction pattern file; not a real credential, nothing to rotate.
