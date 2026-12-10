@@ -272,7 +272,7 @@ Most users start with **OpenRouter** — one key, hundreds of models. Add more f
 
 **Container vs. data:** the published Docker image bundles Hermes agent and webui source (from `forks/` submodules) at **build** time. The container's `/data` volume holds your config, databases, logs, and Tailscale state. Updating Hermes for end users means pulling a newer image, not re-cloning at runtime.
 
-**Tech stack:** Electron 44 (desktop wrapper) · Python 3.11 (Hermes Agent + WebUI) · Qdrant (vector DB) · mem0 (memory layer) · llama.cpp (local embeddings) · supervisord (process management) · Tailscale (remote access) · Docker (packaging). Hermes WebUI is intentionally vanilla — Python `http.server` + plain JavaScript, no SPA framework — so the chat UI loads instantly on any device.
+**Tech stack:** Electron 44 (desktop wrapper) · Python 3.14 (uv-managed) · Qdrant (vector DB) · mem0 (memory layer) · llama.cpp (local embeddings) · supervisord (process management) · Tailscale (remote access) · Docker (packaging). Hermes WebUI is intentionally vanilla — Python `http.server` + plain JavaScript, no SPA framework — so the chat UI loads instantly on any device.
 
 ---
 
@@ -321,6 +321,8 @@ What we're working on next. No promises on dates — this is a small team — bu
 
 **Recently shipped**
 
+- **Agent platform migration** — the container now builds on Python 3.14 with the `uv` package manager, and the bundled assistant runtime moves to the `v0.23.6` line; a cluster of dependency advisories is cleared at the source instead of carried as exceptions (v0.8.0)
+- **Web UI overlay re-anchor** — the bundled web UI tracks upstream `v0.52.763` (up from `v0.52.113`), with overlay patches regenerated against the new tree and the assistant runtime unchanged (v0.7.73)
 - **Memory on the bundled Qdrant server** — memory now defaults to the in-container Qdrant server, ending gateway/WebUI lock contention and migrating existing memories automatically on upgrade; `/readyz` reports real Qdrant health (v0.7.63–v0.7.64)
 - **Electron 44.4.3 + security remediation** — desktop framework bump plus a js-yaml HIGH advisory fix (v0.7.62)
 - **Long-term memory on by default** — fresh installs get persistent memory out of the box: local nomic-embed-text-v1.5 embedder (llama.cpp), self-hosted mem0 + embedded Qdrant, memory state in Settings and `/readyz` (v0.7.60)
