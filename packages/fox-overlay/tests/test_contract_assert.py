@@ -316,3 +316,47 @@ def test_overflow_non_200_is_caught(monkeypatch):
             inst.probe(), rep, n_hold=0, hold_s=0.0, n_probes=2
         )
     assert any(f.startswith("/health overflow") for f in rep.failures)
+
+
+# ── wait_for_ready (awaitReady warm-up poll, #1071) ─────────────────────────
+
+
+def test_wait_for_ready_returns_true_after_transient_503(monkeypatch):
+    """/readyz that is 503 then 200 (the vector_store/memory warm-up race) is
+    polled past the transient 503 — wait_for_ready returns True. Fixed clock so
+    the 200 ends the loop, not the deadline (web rule §8.3 — no wall-clock)."""
+    monkeypatch.setattr(ca.time, "sleep", lambda *_a, **_k: None)
+    monkeypatch.setattr(ca.time, "monotonic", lambda: 0.0)
+    calls = {"n": 0}
+
+    def warming_readyz(_authed):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return 503, {
+                "ready": False,
+                "checks": {k: {"ok": False} for k in _FIVE_KEYS},
+            }
+        return 200, {"ready": True, "checks": {k: {"ok": True} for k in _FIVE_KEYS}}
+
+    behaviors = _conformant_behaviors()
+    behaviors["/readyz"] = warming_readyz
+    with _FakeInstance(behaviors) as inst:
+        assert ca.wait_for_ready(inst.probe(), timeout_s=5.0) is True
+    assert calls["n"] >= 2  # it actually polled past the first 503
+
+
+def test_wait_for_ready_times_out_on_stuck_503(monkeypatch):
+    """/readyz stuck at 503 (a genuine never-ready instance, not a race) makes
+    wait_for_ready return False without raising; assert_readyz then records the
+    failure, so the gate keeps its teeth. Deadline crossed via a fake clock."""
+    monkeypatch.setattr(ca.time, "sleep", lambda *_a, **_k: None)
+    ticks = iter([0.0, 1.0, 2.0] + [1000.0] * 10)
+    monkeypatch.setattr(ca.time, "monotonic", lambda: next(ticks))
+
+    def stuck_readyz(_authed):
+        return 503, {"ready": False, "checks": {k: {"ok": False} for k in _FIVE_KEYS}}
+
+    behaviors = _conformant_behaviors()
+    behaviors["/readyz"] = stuck_readyz
+    with _FakeInstance(behaviors) as inst:
+        assert ca.wait_for_ready(inst.probe(), timeout_s=5.0) is False

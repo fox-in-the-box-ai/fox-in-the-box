@@ -149,6 +149,38 @@ def wait_for_health(probe: Probe, timeout_s: float) -> bool:
     return False
 
 
+def wait_for_ready(probe: Probe, timeout_s: float) -> bool:
+    """Poll /readyz until it answers 200 (awaitReady pattern, web rule §8.4).
+
+    /health going green means the gateway is up, but /readyz is strictly
+    fail-closed over five components — including the bundled Qdrant
+    (``vector_store``) and ``memory`` — which come ready a beat after /health.
+    A single-shot /readyz probe therefore races the warm-up and sees a
+    transient 503. This poll closes that window without loosening the gate:
+    assert_readyz still validates the five-key schema and strict-AND
+    semantics on the response, and a /readyz that never reaches 200 within
+    the timeout falls through to assert_readyz, which records the failing
+    status loudly. Returns False on timeout (best-effort warm-up, not fatal
+    on its own)."""
+    deadline = time.monotonic() + timeout_s
+    last = ""
+    while time.monotonic() < deadline:
+        try:
+            status, _ctype, _body = probe.get("/readyz", authed=False, timeout=4.0)
+            if status == 200:
+                return True
+            last = f"status={status}"
+        except OSError as exc:
+            last = f"connect error: {exc}"
+        time.sleep(2.0)
+    print(
+        f"::warning::/readyz did not reach 200 within {timeout_s:.0f}s "
+        f"(last: {last}); asserting the contract on its current state",
+        flush=True,
+    )
+    return False
+
+
 def assert_health(probe: Probe, rep: Report) -> None:
     """Surface 1: /health contract body (normal lane)."""
     try:
@@ -543,6 +575,13 @@ def main(argv: list[str]) -> int:
         help="seconds to wait for /health before probing (default 180)",
     )
     parser.add_argument(
+        "--wait-ready-timeout",
+        type=float,
+        default=90.0,
+        help="seconds to wait for /readyz to reach 200 before asserting it "
+        "(default 90); covers the vector_store/memory warm-up after /health",
+    )
+    parser.add_argument(
         "--overflow-hold",
         type=int,
         default=200,
@@ -593,6 +632,7 @@ def main(argv: list[str]) -> int:
     )
 
     print("Surface 2 — /readyz five-key schema (fail-closed)", flush=True)
+    wait_for_ready(probe, args.wait_ready_timeout)
     assert_readyz(probe, rep)
 
     print("Surface 3 — /capabilities contract_version", flush=True)
