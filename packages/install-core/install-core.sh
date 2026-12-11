@@ -174,6 +174,14 @@ _sync_repo() {
         git -C "$dest" fetch --depth=1 origin "refs/tags/$tag:refs/tags/$tag" 2>/dev/null || \
             git -C "$dest" fetch --depth=1 origin "$tag"
         git -C "$dest" checkout "$tag" --quiet
+        # Make the tree pristine at the pinned tag before the patch series
+        # applies. On the persistent self-hosted runner a prior build can leave
+        # modified tracked files or untracked new-file-patch leftovers in this
+        # checkout, which make `git apply` fail or land patches onto dirty
+        # state. $dest is the ephemeral build-time checkout of the Hermes repo,
+        # so resetting and cleaning it is safe and intended. (#919)
+        git -C "$dest" reset --hard "$tag" --quiet
+        git -C "$dest" clean -fdx --quiet
     else
         _log "Cloning $name @ $tag..."
         rm -rf "$dest"
