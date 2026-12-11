@@ -9,13 +9,38 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-11
+
+The Linux `.deb` returns, on a hardened release. This release restores the Linux `.deb` package and the `apt.foxinthebox.io` channel that v0.8.0 deferred — the native install path now runs on the same Python 3.14 + `uv` platform the container adopted in v0.8.0, closing the dependency-resolution gap that blocked it. Alongside it: a wave of fail-loud and supply-chain hardening, build- and test-discipline work, and developer- and install-path fixes. No configuration keys or stored data change.
+
+### Added
+
+- The Linux `.deb` package and the `apt.foxinthebox.io` channel return, after being deferred in v0.8.0. The bare-metal install now provisions a managed CPython 3.14 through a bundled, pinned `uv` and resolves the bundled assistant runtime with `uv sync --frozen` — the same platform the container moved to in v0.8.0 — ending the dependency-resolution failure that blocked the native path. The install fails loud if the interpreter it provisions is not Python 3.14, and an existing pre-3.14 install is rebuilt rather than upgraded in place. (#1039)
+
+### Changed
+
+- The container image now bakes compiled bytecode (`.pyc`) into the runtime virtual environment at build time and no longer carries the package manager's download cache in the image layer — trimming redundant weight while keeping cold start within the startup gate. (#1043)
+
 ### Fixed
 
-- An enabled Local AI fallback now restarts automatically after a container restart instead of staying stuck at "starting" until re-toggled. (#1035)
+- An enabled Local AI fallback now restarts automatically after a container restart instead of staying stuck at "starting" until re-toggled. It relaunches the local model server on web UI startup when the model is already present, with no re-download, and honors the opt-out. (#1035)
+- Developer mode (`FITB_DEV=1`) again installs the bind-mounted `hermes-agent` and `hermes-webui` sources into the runtime virtual environment that the gateway and web UI actually import from, instead of a base interpreter nothing reads — which had also aborted the dev container on startup after the v0.8.0 platform move. The shipped (`FITB_DEV=0`) path is unchanged. (#1046)
 
 ### Security
 
-- Remediated the high- and critical-severity dependency advisories flagged in the Electron npm build toolchain by pinning the affected transitive packages (`tar`, `cross-spawn`, `unzipper`, `undici`, `brace-expansion`) to fixed versions and moving the Electron devDependency up to the current patched release on its existing major line. `@grpc/grpc-js`, the one advisory in a package that ships inside the built application, was floored to its fixed release across both the npm and the workspace (pnpm) dependency trees.
+- Remediated the high- and critical-severity dependency advisories flagged in the Electron npm build toolchain by pinning the affected transitive packages (`tar`, `cross-spawn`, `unzipper`, `undici`, `brace-expansion`) to fixed versions and moving the Electron devDependency up to the current patched release on its existing major line. `@grpc/grpc-js`, the one advisory in a package that ships inside the built application, was floored to its fixed release across both the npm and the workspace (pnpm) dependency trees. (#1037)
+- Hardened the assistant runtime's startup overlay to fail loud instead of silently degrading: the bootstrap shim no longer swallows assertion or Bedrock instance-metadata gate failures through a broad exception catch, a missing persona (`SOUL.md`) source now raises instead of silently doing nothing, and the Bedrock instance-role gate carries an explicit basis check. (#1045)
+- Narrowed the container image's vulnerability-scan suppression list by consolidating it into a single path-scoped file, so each accepted-until-upstream exception is scoped to the exact package and path it applies to rather than suppressed broadly. (#1045, #925)
+
+### Infrastructure
+
+- Added a manual pre-tag release dry-run that rehearses the release gates — vulnerability scan, producer contract-assert, and the gated `.deb` build — against a candidate image before a tag is pushed, so a false-positive delta or a `.deb`-build regression is caught while it is still cheap to fix rather than at tag time. (#1044)
+- Re-enabled the Linux `.deb` and apt release jobs behind an `ENABLE_DEB` switch, with the publish step guarded so a skipped `.deb` can never silently drop the rest of the release. (#1039)
+- Build and test discipline: removed stale orphaned tests and a dead supervisord config, single-sourced the web UI extension list, re-synced the overlay-validation job to Python 3.14, and added regression guards for the memory preflight, config string-keys, persona seeding, extension-script drift, the producer contract-assert, the gateway boot marker, and the agent's blocked instance-metadata egress. (#1000, #1012, #1030, #1032, #1047, #1048, #1050)
+- Fixed the nightly end-to-end suite to address each test shard's container by name, with a contract guard to keep it from diverging again, and refreshed the upstream-license baseline. (#1023, #1025)
+- Made the install-helper's Docker-needs-sudo test hermetic and gated it in CI, and made the overlay patch series apply against a pristine checkout so a dirty persistent build runner can no longer break the build. (#919, #923)
+- Dropped an unused environment variable from the gateway's supervisord program. (#922)
+- Updated 13 pinned CI actions, including the CodeQL and OSV scanners. (#963)
 
 ## [0.8.0] — 2026-12-09
 
