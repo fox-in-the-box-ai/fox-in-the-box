@@ -13,6 +13,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 - An enabled Local AI fallback now restarts automatically after a container restart instead of staying stuck at "starting" until re-toggled. (#1035)
 
+### Security
+
+- Remediated the high- and critical-severity dependency advisories flagged in the Electron npm build toolchain by pinning the affected transitive packages (`tar`, `cross-spawn`, `unzipper`, `undici`, `brace-expansion`) to fixed versions and moving the Electron devDependency up to the current patched release on its existing major line. `@grpc/grpc-js`, the one advisory in a package that ships inside the built application, was floored to its fixed release across both the npm and the workspace (pnpm) dependency trees.
+
 ## [0.8.0] — 2026-12-09
 
 The agent platform migration. This release re-anchors the bundled assistant runtime onto its new semantic-version line and rebuilds the container on Python 3.14 with the `uv` package manager, clearing a cluster of dependency advisories at their source instead of carrying them as deferred exceptions. The base image, build tool, and runtime line move together as one unit — a breaking change to the container's internal platform, which is why the version steps from the `0.7.x` line to `0.8.0` (pre-1.0 Semantic Versioning signals a breaking change with a minor bump). There are no changes to configuration keys or stored data; a clean reinstall is still recommended while the in-place upgrade path finishes validation. One routing behavior changed: if a config sets both an `auxiliary.default` route and a per-task route key, the default's route group is now dropped for that task rather than merged, so a per-task route no longer inherits the default's provider or endpoint.
