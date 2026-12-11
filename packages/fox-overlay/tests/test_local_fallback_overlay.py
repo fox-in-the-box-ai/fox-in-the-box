@@ -224,3 +224,114 @@ def test_no_stale_api_models_download_import():
     text = src.read_text(encoding="utf-8")
     assert "from api.models_download" not in text
     assert "import api.models_download" not in text
+
+
+# ── #1035: auto-resume local fallback after container restart ───────────────
+
+
+def test_resume_once_noop_when_disabled(fresh_dispatch_and_module, monkeypatch):
+    """Opt-in off → _resume_once does nothing (no start, no download)."""
+    _d, m = fresh_dispatch_and_module
+    monkeypatch.setattr(m, "is_enabled", lambda: False)
+
+    started: list[int] = []
+    monkeypatch.setattr(m, "start_llama_server", lambda: started.append(1))
+
+    m._resume_once()
+    assert started == []
+
+
+def test_resume_once_starts_when_enabled_and_model_present(
+    fresh_dispatch_and_module, monkeypatch
+):
+    """Opt-in on + model on disk → start_llama_server called exactly once."""
+    _d, m = fresh_dispatch_and_module
+    import fox_overlay.webui_modules.models_download as md
+
+    monkeypatch.setattr(m, "is_enabled", lambda: True)
+    monkeypatch.setattr(md, "_is_final_present", lambda model: True)
+
+    started: list[int] = []
+    monkeypatch.setattr(
+        m, "start_llama_server", lambda: started.append(1) or {"ok": True}
+    )
+
+    m._resume_once()
+    assert started == [1]
+
+
+def test_resume_once_model_absent_no_start_no_download(
+    fresh_dispatch_and_module, monkeypatch
+):
+    """Opt-in on but model missing → no start AND no download kicked off.
+    A multi-GB pull on boot would be a surprise; resume stays a no-op."""
+    _d, m = fresh_dispatch_and_module
+    import fox_overlay.webui_modules.models_download as md
+
+    monkeypatch.setattr(m, "is_enabled", lambda: True)
+    monkeypatch.setattr(md, "_is_final_present", lambda model: False)
+
+    started: list[int] = []
+    downloaded: list[str] = []
+    monkeypatch.setattr(m, "start_llama_server", lambda: started.append(1))
+    monkeypatch.setattr(
+        md, "start_download", lambda model_id: downloaded.append(model_id)
+    )
+
+    m._resume_once()
+    assert started == []
+    assert downloaded == []
+
+
+def test_resume_once_swallows_start_failure(fresh_dispatch_and_module, monkeypatch):
+    """A start failure must not propagate out of the boot-resume worker."""
+    _d, m = fresh_dispatch_and_module
+    import fox_overlay.webui_modules.models_download as md
+
+    monkeypatch.setattr(m, "is_enabled", lambda: True)
+    monkeypatch.setattr(md, "_is_final_present", lambda model: True)
+
+    def _boom():
+        raise RuntimeError("supervisorctl exploded")
+
+    monkeypatch.setattr(m, "start_llama_server", _boom)
+
+    # Must not raise.
+    m._resume_once()
+
+
+def test_resume_on_boot_spawns_daemon_thread_without_blocking(
+    fresh_dispatch_and_module, monkeypatch
+):
+    """resume_on_boot returns immediately while _resume_once runs in a named
+    daemon thread (mirrors enable()'s offload so webui boot never blocks)."""
+    _d, m = fresh_dispatch_and_module
+    import threading
+
+    started = threading.Event()
+    release = threading.Event()
+    worker_done = threading.Event()
+    captured: dict[str, object] = {}
+
+    def _fake_resume():
+        captured["name"] = threading.current_thread().name
+        captured["daemon"] = threading.current_thread().daemon
+        started.set()
+        release.wait(timeout=5.0)
+        worker_done.set()
+
+    monkeypatch.setattr(m, "_resume_once", _fake_resume)
+
+    # Returns even though _resume_once is still blocked on `release`.
+    m.resume_on_boot()
+
+    # The property the test name claims: resume_on_boot did NOT wait for the
+    # worker. A regression that spawned the thread and then join()-ed it would
+    # have blocked here until worker_done, so worker_done must be clear.
+    assert not worker_done.is_set()
+
+    assert started.wait(timeout=5.0), "worker thread never ran"
+    assert captured["name"] == "local-fallback-boot-resume"
+    assert captured["daemon"] is True
+    release.set()  # let the daemon thread finish cleanly
+    assert worker_done.wait(timeout=5.0)

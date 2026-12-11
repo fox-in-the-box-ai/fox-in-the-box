@@ -9,9 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+
+- An enabled Local AI fallback now restarts automatically after a container restart instead of staying stuck at "starting" until re-toggled. (#1035)
+
 ### Security
 
-- Remediated the Electron desktop build toolchain's high- and critical-severity dependency advisories by pinning the affected transitive packages to fixed versions. The desktop packaging tree now resolves patched `tar`, `cross-spawn`, `unzipper`, `undici`, and `brace-expansion`, and the Electron devDependency was moved up to the current patched release on its existing major line. `@grpc/grpc-js`, the one advisory in a package that ships inside the built application, was floored to its fixed release across both the desktop and workspace dependency trees.
+- Remediated the high- and critical-severity dependency advisories flagged in the Electron npm build toolchain by pinning the affected transitive packages (`tar`, `cross-spawn`, `unzipper`, `undici`, `brace-expansion`) to fixed versions and moving the Electron devDependency up to the current patched release on its existing major line. `@grpc/grpc-js`, the one advisory in a package that ships inside the built application, was floored to its fixed release across both the npm and the workspace (pnpm) dependency trees.
 
 ## [0.8.0] — 2026-12-09
 

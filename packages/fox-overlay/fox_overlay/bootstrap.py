@@ -169,6 +169,24 @@ def install() -> None:
         except Exception:
             pass
 
+        # #1035: re-activate the local AI fallback if the user opted in.
+        # supervisord's [program:llama-server] is autostart=false, so after a
+        # container restart an enabled fallback has nothing to start it — it
+        # sits stuck at ui_state="starting" until the user toggles Settings.
+        # resume_on_boot() offloads to a daemon thread so this never blocks
+        # webui boot. Degrade-not-brick (§19.4 #2/#3): a resume failure must
+        # not brick WebUI boot, so wrap it the same way as the module/patch
+        # install blocks above.
+        try:
+            from fox_overlay.webui_modules import local_fallback
+
+            local_fallback.resume_on_boot()
+        except Exception:
+            _log.exception(
+                "[fox-overlay] local_fallback.resume_on_boot() failed; local fallback "
+                "will not auto-resume this boot"
+            )
+
         _INSTALLED = True
 
 
