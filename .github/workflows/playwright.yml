@@ -253,6 +253,13 @@ jobs:
         env:
           PLAYWRIGHT_BASE_URL: http://127.0.0.1:880${{ matrix.shard }}
           PLAYWRIGHT_NIGHTLY: '1'
+          # Each shard runs its own container named fitb-playwright-<shard>
+          # (see `docker run --name` above). wizard-openrouter-flow.spec.ts
+          # docker-execs into the container named by FITB_TEST_CONTAINER,
+          # defaulting to `fitb-playwright`. Without this export the exec
+          # targets a container that does not exist on this shard and every
+          # cell fails (#1023 Cause A). Must track the --name above.
+          FITB_TEST_CONTAINER: fitb-playwright-${{ matrix.shard }}
         run: pnpm test:e2e:smoke
 
       - name: Upload report on failure
