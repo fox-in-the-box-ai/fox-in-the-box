@@ -2,6 +2,7 @@
   "_comment": "License-watch baseline (tripwire #208). Blob SHAs of LICENSE on each upstream's default branch at the time of v0.6.0 ship. Update via PR when an intentional license change is reviewed and accepted; the workflow goes quiet once the SHAs match.",
   "_recorded_at": "2026-05-18 (v0.6.0)",
   "_recorded_by": "tripwire-license-watch.sh — bootstrap entry",
+  "_agent_reviewed": "2026-12-10 (#1025): NousResearch/hermes-agent LICENSE advanced to 6dd14de3f2831fa3022aaa0ac8012d103cf18fd4. Reviewed and accepted — the MIT code license is unchanged; upstream added a 'Third-Party Credentials and Fork Notice' requiring forks to use their own Google Cloud OAuth client for Connect-with-Gemini (not Nous's). Fox's pinned agent is not currently affected; the forward-looking obligation is tracked in #1059.",
   "webui": "b1beedc34d88c427425f732a3669e5b2ee6ee8b9",
-  "agent": "75410e73319c72cd3e991a501c5455eb78f38375"
+  "agent": "6dd14de3f2831fa3022aaa0ac8012d103cf18fd4"
 }
