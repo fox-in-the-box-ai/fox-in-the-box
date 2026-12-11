@@ -25,6 +25,27 @@ Skipped sections are OK as long as they're explicitly noted with reason. Empty e
 
 ---
 
+## v0.9.0 — 2026-12-11 (DV — board-completion rollup: .deb/bare-metal restored on py3.14+uv (#1039), fail-loud + supply-chain hardening, build/test discipline, dev/install-path fixes. Minor bump on the v0.8.x line.)
+
+Automated and container smoke accumulated across the rollup's four-hat waves on the real images built per PR, each wave independently QA'd before merge (per the memory HARD GATE for Dockerfile/entrypoint/overlay changes). The container-boot surface is `FITB_DEV=0` production, smoke-tested green on both arches in CI on every wave that touched it. The **final v0.9.0-candidate** container + `.deb` smoke is rehearsed by the #1044 pre-tag release dry-run against the real tagged digest (run immediately before the tag), and the real-hardware `.deb` install is a founder leg (see below). Real paid-provider round-trip remains a documented-skip (no key; precedent v0.7.60–v0.8.0).
+
+- [x] 1. Container build + boot + `/health` (LIVE, both arches) — W5 (#1062) and W7 (#1067) CI built and smoked the multi-arch image green: both `Build & Push (arm64/amd64)`, `Smoke (amd64/arm64)`, and `Image self-test` passed on the merged state. Production `FITB_DEV=0` boot path unchanged by this rollup.
+- [x] 2. Overlay patch series + bare-metal `_sync_repo` (LIVE) — #919 reset-hard/clean verified: the overlay patch series applies against a pristine pinned checkout; venv/models are siblings of the checkout, unreachable by `clean -fdx` (independent QA + build-container boot-scripts green).
+- [x] 3. Install-helper suite gated in CI (LIVE — new #923) — `test_install.bats` now runs in the `build-container` boot-scripts job on ubuntu-latest and passes (the formerly-failing Docker-needs-sudo test is now hermetic). 49 container bats green locally, 0 fail.
+- [x] 4. Dev mode FITB_DEV=1 editable-install (LIVE — was BROKEN pre-#1046) — independent QA ran a real-container `FITB_DEV=1` smoke: the editable install lands in the runtime venv (`uv pip install --python …/.venv/bin/python3 -e --no-deps`), base python does NOT import it, and the dev container boots PAST the install step; the old bare-`pip` line reproduced the `ResolutionImpossible` abort. (Residual pre-existing dev-mode `/root` permission wall tracked as #1068; does not affect `FITB_DEV=0`.)
+- [x] 5. Local AI fallback auto-resume (LIVE — #1035) — `resume_on_boot()` relaunches the local model server on web UI boot when the model is present (no re-download), gated on enabled + model-present; real-container smoke clean in W6 (#1063).
+- [x] 6. Electron build + smoke (LIVE, mac + windows) — W5 (#1062) and W7 (#1067) CI: `Electron smoke — macos-latest` and `— windows-latest` green; electron devDependency on the patched 44 line (44.12.2); `npm audit` 0 HIGH/CRITICAL in the electron npm tree.
+- [x] 7. Release gates rehearsed in CI (LIVE) — Trivy image scan, producer contract-assert, lockfiles, CodeQL (on codeql-action 4.39.5), and the electron OSV lockfile audit all green on the final merged main across W5/W7.
+- [ ] 8. Final v0.9.0-candidate release dry-run (#1044) — run `release-dryrun.yml` against the tagged-candidate digest immediately before the tag: rehearses the Trivy release-gate, contract-assert, and the gated amd64 `.deb` build (ENABLE_DEB=true). PENDING — run at tag time.
+- [ ] 9. Real authenticated paid-provider round-trip — documented-skip (no key; precedent v0.7.60–v0.8.0). Provider plumbing verified structurally across the rollup.
+
+### Founder legs — CANNOT be cleared in-session (human eyes / real hardware / secrets)
+
+- [ ] **Real-hardware `.deb` install smoke (H-DEB) — GATES THE v0.9.0 TAG.** Founder installs `foxinthebox_0.9.0_amd64.deb` on real Ubuntu 22.04 + 24.04 with systemd: boot → Fox persona → memory. The founder chose to SHIP the `.deb` in v0.9.0 (ENABLE_DEB=true), taking this real-hardware leg for the release. arm64 `.deb` install has no automated coverage — amd64-first unless founder validates arm64 hardware.
+- [ ] Real-provider-key chat on `:stable` (OpenRouter) end-to-end — needs a paid key.
+- [ ] Tailscale full lifecycle — needs a real tailnet account.
+- [ ] Desktop DMG/exe real-hardware install smoke — carried from v0.8.0 (clean-install advisory still applies).
+
 ## v0.8.0 — 2026-12-09 (DV — agent platform migration #989: Python 3.11→3.14, pip→uv, hermes-agent v2026.9.21→v0.23.6; [mem0] re-own mem0ai 2.0.18/qdrant-client 1.19.0. BREAKING internal-platform change → minor bump off the v0.7.x line)
 
 Full multi-agent container smoke (4 QA agents: runtime / webUI / memory / Section-F chat) on the real migrated image, per the memory HARD GATE (this cycle DOES change the agent + memory subsystem, unlike the v0.7.73 webui-only re-anchor). Candidate = `ghcr.io/fox-in-the-box-ai/cloud:latest` **`dev-8110522`** (digest `sha256:89f48ed…`), the fixed image after PR #1033. The smoke CAUGHT 4 regressions on the pre-fix image (`dev-a703789`) that CI's stubbed self-test could not — all fixed in #1033 and re-smoked GREEN on `dev-8110522`. Fresh container per run (`--cap-add NET_ADMIN --device /dev/net/tun`, port 8788, named volume); HERMES_HOME=/data/data/hermes. Real paid-provider round-trip remains a documented-skip (no key; precedent v0.7.60–73).

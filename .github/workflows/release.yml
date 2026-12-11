@@ -41,7 +41,7 @@ jobs:
 
   # ── .deb build (amd64 + arm64, native runners) ───────────────────────────────
   build-deb:
-    if: ${{ vars.ENABLE_DEB == 'true' }}  # Linux .deb release is gated on the ENABLE_DEB repo variable. The bare-metal install migration (#1039) landed; set ENABLE_DEB=true to publish .deb artifacts once the bare-metal path is validated.
+    if: ${{ vars.ENABLE_DEB == 'true' }}  # Linux .deb release is gated on the ENABLE_DEB repo variable. The bare-metal install migration (#1039) landed and ENABLE_DEB is set true as of v0.9.0, which ships the .deb; set it false to pause .deb/apt publishing again.
     name: Build .deb (${{ matrix.arch }})
     strategy:
       matrix:

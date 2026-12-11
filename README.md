@@ -321,6 +321,7 @@ What we're working on next. No promises on dates — this is a small team — bu
 
 **Recently shipped**
 
+- **Linux `.deb` restored + release hardening** — the Linux `.deb` package and `apt.foxinthebox.io` channel return on the Python 3.14 / `uv` platform (deferred in v0.8.0), alongside fail-loud startup hardening, Electron build-toolchain advisory fixes, automatic Local AI fallback recovery after a restart, and a pre-tag release dry-run (v0.9.0)
 - **Agent platform migration** — the container now builds on Python 3.14 with the `uv` package manager, and the bundled assistant runtime moves to the `v0.23.6` line; a cluster of dependency advisories is cleared at the source instead of carried as exceptions (v0.8.0)
 - **Web UI overlay re-anchor** — the bundled web UI tracks upstream `v0.52.763` (up from `v0.52.113`), with overlay patches regenerated against the new tree and the assistant runtime unchanged (v0.7.73)
 - **Memory on the bundled Qdrant server** — memory now defaults to the in-container Qdrant server, ending gateway/WebUI lock contention and migrating existing memories automatically on upgrade; `/readyz` reports real Qdrant health (v0.7.63–v0.7.64)
@@ -329,21 +330,21 @@ What we're working on next. No promises on dates — this is a small team — bu
 - **Fox branding, Bedrock credentials card, ssh + rsync in the image** — canonical app icons and favicons, AWS Bedrock credentials in Settings (v0.7.60); the openssh-client/rsync image bake merged just after the v0.7.60 tag — container users have it via `:stable`, and it ships tagged with the next release
 - **Upstream bumps** — container-only Option B pin advances ship continuously; the live pinned pair is in [`packages/fox-overlay/versions.toml`](packages/fox-overlay/versions.toml)
 - **Security alert triage** — resolved 24 supply-chain alerts via npm overrides + Dockerfile upgrade (v0.7.55–v0.7.57)
-- **Apt repository** — `.deb` packages publish to the apt repo bucket on every release (v0.7.59+); public availability at `apt.foxinthebox.io` awaits DNS delegation — until then use the `.deb` assets on GitHub Releases
+- **Apt repository** — `.deb` packages publish to the apt repo bucket on release (v0.7.59+; paused for v0.8.0 while the native install path was migrated to Python 3.14 / `uv`, restored in v0.9.0); public availability at `apt.foxinthebox.io` awaits DNS delegation — until then use the `.deb` assets on GitHub Releases
 - **Playwright smoke specs** — automated E2E tests for critical Fox surfaces (v0.7.55)
 - **CI quality gates** — test coverage threshold (45% minimum) and container startup time regression gate (v0.7.54)
 - **Custom provider UI** — add, edit, test, and delete OpenAI-compatible providers (llama.cpp, LM Studio, vLLM) from Settings → Providers (v0.7.53)
 - **Electron 42 + supply-chain hardening** — Electron 28→42, Python dependency lock, unsigned artifact labeling (v0.7.52)
 - **Upstream separation** — Fox overlays cleanly separated from upstream Hermes codebase (v0.6.0)
 
-**v0.8.0 — ships when these criteria are met:**
+**Next milestone — ships when these criteria are met:**
 
 - Playwright E2E covers all critical user paths (provider setup, chat, model switching, failover)
 - Zero open P0 bugs
 - Container image passes clean Trivy scan
 - On-device smoke checklist fully green for two consecutive releases
 
-**Beyond v0.8.0**
+**Further out**
 
 - Network isolation mode for enterprise — air-gapped Docker deployment
 - Routines — teach Fox multi-step workflows via conversation, runs on a schedule
