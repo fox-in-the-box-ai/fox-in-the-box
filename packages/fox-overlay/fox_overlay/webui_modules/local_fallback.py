@@ -499,6 +499,80 @@ def disable() -> dict[str, Any]:
     return get_status()
 
 
+# ── Boot resume (#1035) ─────────────────────────────────────────────────────
+
+
+def _resume_once() -> None:
+    """Re-activate the local fallback at webui boot if the user opted in.
+
+    #1034 made the opt-in (``local_fallback_enabled``) persist to
+    settings.json, but nothing re-read it at boot. supervisord's
+    [program:llama-server] is autostart=false, so the only thing that ever
+    started llama-server was an explicit Settings toggle (enable() ->
+    start_llama_server()). After a container restart an enabled fallback
+    therefore sat stuck at ui_state="starting" forever. This restores the
+    invariant "enabled => llama-server running" once per webui process.
+
+    Defensive by design:
+      - opt-in off          -> no-op.
+      - model file absent    -> a single log line and no-op. We do NOT kick
+        off a multi-GB download on boot; that stays an explicit user action
+        via enable(). The user re-triggers the download from Settings.
+      - start failure        -> swallow + log; a boot-resume hiccup must not
+        be fatal to the webui process it runs inside.
+    """
+    if not is_enabled():
+        return
+    try:
+        from fox_overlay.webui_modules.models_download import (
+            KNOWN_MODELS,
+            _is_final_present,
+        )
+    except Exception:
+        logger.exception("Local fallback: boot resume could not import models_download")
+        return
+    model = KNOWN_MODELS.get(MODEL_ID)
+    if not model:
+        logger.warning(
+            "Local fallback: boot resume found no registry entry for %s — skipping",
+            MODEL_ID,
+        )
+        return
+    if not _is_final_present(model):
+        logger.info(
+            "Local fallback: enabled but model %s not on disk — skipping boot resume "
+            "(no download triggered; user re-downloads via Settings)",
+            MODEL_ID,
+        )
+        return
+    try:
+        res = start_llama_server()
+    except Exception:
+        logger.exception("Local fallback: boot resume failed to start llama-server")
+        return
+    # start_llama_server() reports failure (NO_SUPERVISOR, FATAL, ...) via
+    # ok=False rather than raising, so don't log a non-start as a start.
+    if res.get("ok"):
+        logger.info("Local fallback: boot resume started llama-server: %s", res)
+    else:
+        logger.warning(
+            "Local fallback: boot resume could not start llama-server: %s", res
+        )
+
+
+def resume_on_boot() -> None:
+    """Spawn _resume_once in a daemon thread and return immediately.
+
+    Called once per webui process from bootstrap.install(). Mirrors enable()'s
+    offload pattern so boot never blocks on the <=15s supervisorctl start
+    subprocess."""
+    threading.Thread(
+        target=_resume_once,
+        name="local-fallback-boot-resume",
+        daemon=True,
+    ).start()
+
+
 def activate() -> dict[str, Any]:
     """Make the bundled llama.cpp model the gateway's active model.
 
