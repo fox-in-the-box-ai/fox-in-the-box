@@ -235,7 +235,14 @@ esac
 EOF
   chmod +x "$STUB_BIN/docker"
 
-  # Passthrough except: "sudo -n docker info" succeeds (simulates passwordless sudo + socket root-only)
+  # Hermetic sudo stub: passwordless sudo on a host where the Docker socket is
+  # reachable only as root. "sudo -n docker info" and "sudo docker info" succeed
+  # (root reaches the socket even though the unprivileged probe failed); other
+  # docker subcommands pass through to the docker stub. Non-docker privileged
+  # ops (systemd unit cp/sed, systemctl) are no-ops: they target
+  # /etc/systemd/system, which the CI runner cannot write and this test does not
+  # assert on — the subject here is the docker-needs-sudo detection, so a
+  # passthrough to the real host would make the result runner-specific.
   cat > "$STUB_BIN/sudo" <<'EOF'
 #!/usr/bin/env bash
 if [[ "$1" == "-n" ]]; then
@@ -248,11 +255,14 @@ if [[ "$1" == "docker" ]]; then
   shift
   exec docker "$@"
 fi
-exec "$@"
+exit 0
 EOF
   chmod +x "$STUB_BIN/sudo"
 
-  run env FOX_ACCESS_MODE=1 bash "$TEST_DIR/install.sh"
+  # FOX_OPEN_BROWSER=0 skips the post-install /health poll, which would
+  # otherwise shell out to the runner's real curl against 127.0.0.1:8787 and
+  # block for the full health timeout in this stubbed run.
+  run env FOX_ACCESS_MODE=1 FOX_OPEN_BROWSER=0 bash "$TEST_DIR/install.sh"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Docker is ready"* ]] || [[ "$output" == *"Fox in the Box is installed"* ]]
   [[ "$output" == *"sudo only"* ]] || [[ "$output" == *"usermod -aG docker"* ]]

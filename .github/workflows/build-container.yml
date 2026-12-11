@@ -64,14 +64,21 @@ jobs:
         #   * extension-script drift (#1032): a webui extension must land in the
         #     Dockerfile ENV, the install-core list, and webui_static/*.js
         #     together or it 404s / fails to inject at runtime.
-        # Still ungated: test_install.bats / test_deb_install.sh (runner-specific,
-        # separate follow-up). test_playwright_container_contract.bats runs in
-        # the Workflow Lint gate, not here.
+        #   * the install helper (#923): install.sh's Docker-needs-sudo detection,
+        #     exercised hermetically with stubbed sudo/docker. (The systemd unit
+        #     install runs but is stubbed to a no-op and not asserted on here —
+        #     the heavy .deb/systemd path is covered by test_deb_install.sh.)
+        # Still ungated: test_deb_install.sh — it builds a full .deb (network +
+        # binary downloads) and installs it into nested ubuntu containers, which
+        # is too heavy/slow for this pre-build gate and belongs with the .deb
+        # release jobs being re-enabled under #1039. test_playwright_container_
+        # contract.bats runs in the Workflow Lint gate, not here.
         run: |
           bats tests/container/test_entrypoint_env.bats \
                tests/container/test_entrypoint_brave_key.bats \
                tests/container/test_preflight_soul.bats \
-               tests/container/test_extension_script_drift.bats
+               tests/container/test_extension_script_drift.bats \
+               tests/container/test_install.bats
 
   # ── Build per platform, push by digest, export the digest as an artifact.
   # No tag is written at this stage — tagging happens in the merge job once

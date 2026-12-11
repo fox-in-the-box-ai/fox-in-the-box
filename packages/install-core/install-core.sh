@@ -174,6 +174,15 @@ _sync_repo() {
         git -C "$dest" fetch --depth=1 origin "refs/tags/$tag:refs/tags/$tag" 2>/dev/null || \
             git -C "$dest" fetch --depth=1 origin "$tag"
         git -C "$dest" checkout "$tag" --quiet
+        # Make the tree pristine at the pinned tag before the patch series
+        # applies. On the persistent self-hosted runner a prior build can leave
+        # modified tracked files or untracked new-file-patch leftovers in this
+        # checkout, which make `git apply` fail or land patches onto dirty
+        # state. $dest is the build-time checkout of the Hermes repo, which
+        # persists across builds on the self-hosted runner (hence the leftovers),
+        # so resetting and cleaning it is safe and intended. (#919)
+        git -C "$dest" reset --hard "$tag" --quiet
+        git -C "$dest" clean -fdx --quiet
     else
         _log "Cloning $name @ $tag..."
         rm -rf "$dest"
@@ -751,7 +760,7 @@ stdout_logfile_maxbytes=10MB
 stdout_logfile_backups=3
 stderr_logfile_maxbytes=10MB
 stderr_logfile_backups=3
-environment=HOME="${app}",PYTHONPATH="${data}/apps/hermes-agent",PATH="${venv_bin}:/usr/local/bin:/usr/bin:/bin",HERMES_HOME="${data}/data/hermes",HERMES_ENV_PATH="${data}/config/hermes.env",SUPERVISORD_CONF="${conf_path}",MEM0_TELEMETRY="False"
+environment=HOME="${app}",PYTHONPATH="${data}/apps/hermes-agent",PATH="${venv_bin}:/usr/local/bin:/usr/bin:/bin",HERMES_HOME="${data}/data/hermes",HERMES_ENV_PATH="${data}/config/hermes.env",MEM0_TELEMETRY="False"
 priority=30
 
 ; ── hermes webui ──────────────────────────────────────────────────────────────
