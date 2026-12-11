@@ -20,18 +20,18 @@
     "docker-modem": "^5.0.7",
     "dockerode": "^5.0.1",
     "electron-log": "^5.4.4",
-    "electron-updater": "^6.8.9"
+    "electron-updater": "^6.8.11"
   },
   "devDependencies": {
     "electron": "^44.9.1",
     "electron-builder": "^26.15.3",
-    "electron-builder-squirrel-windows": "26.15.3",
+    "electron-builder-squirrel-windows": "26.18.0",
     "jest": "^30.5.2",
-    "js-yaml": "^5.4.2",
+    "js-yaml": "^4.3.3",
     "rcedit": "^5.0.0"
   },
   "overrides": {
-    "js-yaml": "^5.4.2",
+    "js-yaml": "^4.3.3",
     "cross-spawn": "^7.1.2",
     "@grpc/grpc-js": "^1.14.7",
     "unzipper": "^0.12.5",
