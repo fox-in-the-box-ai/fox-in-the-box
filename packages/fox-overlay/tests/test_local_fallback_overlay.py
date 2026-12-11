@@ -310,6 +310,7 @@ def test_resume_on_boot_spawns_daemon_thread_without_blocking(
 
     started = threading.Event()
     release = threading.Event()
+    worker_done = threading.Event()
     captured: dict[str, object] = {}
 
     def _fake_resume():
@@ -317,13 +318,20 @@ def test_resume_on_boot_spawns_daemon_thread_without_blocking(
         captured["daemon"] = threading.current_thread().daemon
         started.set()
         release.wait(timeout=5.0)
+        worker_done.set()
 
     monkeypatch.setattr(m, "_resume_once", _fake_resume)
 
     # Returns even though _resume_once is still blocked on `release`.
     m.resume_on_boot()
 
+    # The property the test name claims: resume_on_boot did NOT wait for the
+    # worker. A regression that spawned the thread and then join()-ed it would
+    # have blocked here until worker_done, so worker_done must be clear.
+    assert not worker_done.is_set()
+
     assert started.wait(timeout=5.0), "worker thread never ran"
     assert captured["name"] == "local-fallback-boot-resume"
     assert captured["daemon"] is True
     release.set()  # let the daemon thread finish cleanly
+    assert worker_done.wait(timeout=5.0)

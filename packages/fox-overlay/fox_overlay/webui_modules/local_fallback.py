@@ -550,7 +550,14 @@ def _resume_once() -> None:
     except Exception:
         logger.exception("Local fallback: boot resume failed to start llama-server")
         return
-    logger.info("Local fallback: boot resume started llama-server: %s", res)
+    # start_llama_server() reports failure (NO_SUPERVISOR, FATAL, ...) via
+    # ok=False rather than raising, so don't log a non-start as a start.
+    if res.get("ok"):
+        logger.info("Local fallback: boot resume started llama-server: %s", res)
+    else:
+        logger.warning(
+            "Local fallback: boot resume could not start llama-server: %s", res
+        )
 
 
 def resume_on_boot() -> None:
