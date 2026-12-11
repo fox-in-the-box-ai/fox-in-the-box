@@ -57,3 +57,16 @@ jobs:
         # bar: warning — info-level findings (SC1091 dynamic source,
         # intentional word-splitting) are noise for these ops scripts.
         run: shellcheck --severity=warning -x -s bash .github/scripts/*.sh
+
+      - name: Install bats
+        run: sudo apt-get update && sudo apt-get install -y bats
+
+      - name: Playwright container-contract guard (#1023)
+        # The nightly `full` shards start per-shard containers but a smoke spec
+        # docker-execs into the name held by FITB_TEST_CONTAINER (default
+        # fitb-playwright); a sharded job that forgets the export targets a
+        # non-existent container and every cell fails silently (#1023 Cause A).
+        # This gate path-triggers on .github/workflows/**, so any edit to
+        # playwright.yml re-checks that every smoke-running job targets the
+        # container it starts — the PR and nightly harnesses can't diverge again.
+        run: bats tests/container/test_playwright_container_contract.bats
