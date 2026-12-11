@@ -250,7 +250,8 @@ def assert_health_overflow_fastpath(
             "/health overflow",
             False,
             f"liveness probe got HTTP {bad_status} under pool saturation — "
-            f"patch-011 fast-path did not serve a 200 (503-overflow regression)",
+            f"patch-011 fast-path did not serve a 200 with status:ok "
+            f"(503-overflow regression)",
         )
     else:
         # Not a hard pass claim: we either saw the fast-path hold (ok_200 > 0

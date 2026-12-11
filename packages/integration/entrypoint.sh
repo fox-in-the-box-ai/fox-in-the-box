@@ -171,7 +171,14 @@ chown root:root /data/run /data/data/tailscale
 if [ "${FITB_DISABLE_AGENT_OVERLAY:-0}" != "1" ]; then
     _fox_soul_src=/app/fox-overlay/agent_overlay/SOUL.md
     _fox_soul_dest=/data/data/hermes/SOUL.md
-    if [ -f "$_fox_soul_src" ] && [ ! -f "$_fox_soul_dest" ]; then
+    # Fail loud (§19.4 invariant 3): with the agent overlay enabled the Fox
+    # SOUL.md MUST be baked into the image. A missing source is a broken build,
+    # not a reason to silently seed nothing and serve a vanilla persona.
+    if [ ! -f "$_fox_soul_src" ]; then
+        echo "[entrypoint] ERROR: Fox SOUL.md missing at $_fox_soul_src — agent overlay enabled but image build is broken." >&2
+        exit 1
+    fi
+    if [ ! -f "$_fox_soul_dest" ]; then
         mkdir -p /data/data/hermes
         cp "$_fox_soul_src" "$_fox_soul_dest"
         chown foxinthebox:foxinthebox "$_fox_soul_dest"

@@ -9,9 +9,17 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+
+- An enabled Local AI fallback now restarts automatically after a container restart instead of staying stuck at "starting" until re-toggled. (#1035)
+
+### Security
+
+- Remediated the high- and critical-severity dependency advisories flagged in the Electron npm build toolchain by pinning the affected transitive packages (`tar`, `cross-spawn`, `unzipper`, `undici`, `brace-expansion`) to fixed versions and moving the Electron devDependency up to the current patched release on its existing major line. `@grpc/grpc-js`, the one advisory in a package that ships inside the built application, was floored to its fixed release across both the npm and the workspace (pnpm) dependency trees.
+
 ## [0.8.0] — 2026-12-09
 
-The agent platform migration. This release re-anchors the bundled assistant runtime onto its new semantic-version line and rebuilds the container on Python 3.14 with the `uv` package manager, clearing a cluster of dependency advisories at their source instead of carrying them as deferred exceptions. The base image, build tool, and runtime line move together as one unit — a breaking change to the container's internal platform, which is why the version steps from the `0.7.x` line to `0.8.0` (pre-1.0 Semantic Versioning signals a breaking change with a minor bump). There are no changes to configuration keys or stored data; a clean reinstall is still recommended while the in-place upgrade path finishes validation.
+The agent platform migration. This release re-anchors the bundled assistant runtime onto its new semantic-version line and rebuilds the container on Python 3.14 with the `uv` package manager, clearing a cluster of dependency advisories at their source instead of carrying them as deferred exceptions. The base image, build tool, and runtime line move together as one unit — a breaking change to the container's internal platform, which is why the version steps from the `0.7.x` line to `0.8.0` (pre-1.0 Semantic Versioning signals a breaking change with a minor bump). There are no changes to configuration keys or stored data; a clean reinstall is still recommended while the in-place upgrade path finishes validation. One routing behavior changed: if a config sets both an `auxiliary.default` route and a per-task route key, the default's route group is now dropped for that task rather than merged, so a per-task route no longer inherits the default's provider or endpoint.
 
 ### Changed
 
@@ -19,22 +27,22 @@ The agent platform migration. This release re-anchors the bundled assistant runt
 - The image's Python build moved from `pip` to `uv`. All runtime dependencies now resolve into a single virtual environment at `/app/hermes-agent/.venv`. (#989)
 - The bundled assistant runtime (hermes-agent) was re-anchored from the calendar-versioned `v2026.9.21` line to the semantic-version line `v0.23.6`. (#989)
 - The long-term-memory dependencies `mem0ai` (2.0.18) and `qdrant-client` (1.19.0) are now owned as first-class Fox pins installed into that same virtual environment, because upstream removed the `[mem0]` extra that previously supplied them. (#989)
+- The Fox-layer dependency install now runs against a committed lock used as an install constraint, so transitive dependencies can no longer float between builds — restoring reproducible builds after the move to `uv`. (#1028)
 
 ### Security
 
 - The `certifi`, `PyJWT`, `Pillow`, and `pyasn1` advisories carried as accepted-until-upstream in v0.7.73 are now remediated at their source: the `v0.23.6` runtime line resolves all four to fixed versions on Python 3.14, so the corresponding entries have been dropped from the image vulnerability gate's accept list. (#989)
+- A small set of advisory exceptions remains in the image vulnerability gate for unrelated, non-runtime packages (pip's vendored `setuptools`, npm's vendored `node-tar`, and Tailscale's Go dependencies). These have no in-repo control point and are tracked for removal when their upstreams ship fixes. (#925)
 
 ### Fixed
 
 - A fresh install now boots with the Fox persona instead of the upstream Hermes default. The new runtime line changed how the default `SOUL.md` is seeded, so the container entrypoint now seeds the Fox `SOUL.md` into the assistant's home directory on first run before the runtime loads, and never overwrites a customized one. A build made with the agent overlay disabled still boots vanilla Hermes. (#1031)
 - Long-term memory reports its status in the boot log again. The memory preflight had been running under the base system interpreter, which does not carry the runtime's dependencies, so the `memory:` boot line went silently missing after the migration; the preflight now runs under the bundled virtual environment. (#1031)
-- The "Add Custom Provider" option in Settings works again. The web UI now loads the `custom-providers.js` extension across the container and desktop install paths, matching the shipped image's script set. (#144)
+- The "Add Custom Provider" option in Settings works again. The web UI now loads the `custom-providers.js` extension across the container and desktop install paths, matching the shipped image's script set. (#1009)
 - Settings changes for Local AI fallback, the hostname prompt, the custom Ollama URL, and the Tailscale power-user flags persist again. The web UI's save step had been dropping these keys after the `v0.52.763` overlay re-anchor (shipped in v0.7.73) introduced an import-time allow-list that the Fox keys were never added to. (#1034)
 
-### Notes
+### Deferred
 
-- The Fox-layer dependency install now runs against a committed lock used as an install constraint, so transitive dependencies can no longer float between builds — restoring reproducible builds after the move to `uv`. (#1028)
-- A small set of advisory exceptions remains in the image vulnerability gate for unrelated, non-runtime packages (pip's vendored `setuptools`, npm's vendored `node-tar`, and Tailscale's Go dependencies). These have no in-repo control point and are tracked for removal when their upstreams ship fixes. (#925)
 - The Linux `.deb` package and the `apt.foxinthebox.io` channel are deferred to v0.8.1. This release ships the container image and the macOS and Windows desktop builds; the `.deb`'s native install path needs the same Python 3.14 / `uv` migration the container received, and lands separately. (#989)
 
 ## [0.7.73] — 2026-12-07

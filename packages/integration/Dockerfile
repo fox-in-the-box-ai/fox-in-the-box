@@ -8,6 +8,11 @@
 # the digest is the real supply-chain pin (the tag is a readable label). Bump
 # UV_VERSION and UV_DIGEST together after verifying the new manifest. Build-time
 # only — uv is never invoked on the boot path.
+#
+# KEEP IN LOCKSTEP with packages/deb/build.sh, which pins the SAME uv release by
+# standalone-tarball sha256 for the .deb payload. Bump UV_VERSION here and the
+# tarball hashes there together so the container and .deb install paths can't
+# drift.
 ARG UV_VERSION=0.12.3
 ARG UV_DIGEST=sha256:2d890623d310b57771ce840f0da5eed5fc6d657da05ffaa45d82797b53fa3abc
 FROM ghcr.io/astral-sh/uv:${UV_VERSION}@${UV_DIGEST} AS uvbin
@@ -227,8 +232,20 @@ COPY packages/integration/requirements.lock /app/requirements.lock
 ARG FITB_DISABLE_WEBUI_OVERLAY=0
 ARG FITB_DISABLE_AGENT_OVERLAY=0
 COPY packages/install-core/install-core.sh /tmp/install-core.sh
-RUN set -eux; \
+# UV_COMPILE_BYTECODE=1 + the uv cache mount restore two behaviours the pip path
+# gave us for free before the py3.14+uv migration (#1043):
+#   • bytecode: uv does NOT precompile .pyc by default (pip did). Without it the
+#     heavy agent import closure recompiles .pyc on every fresh container boot
+#     and lands on the 45s-warn/90s-fail startup gate. The var makes uv bake .pyc
+#     INTO the venv at /app/hermes-agent/.venv — a normal /app image layer, NOT
+#     the cache mount below.
+#   • cache: uv's download cache (/root/.cache/uv, root's XDG default) otherwise
+#     commits into the image layer (~100 MB+); the BuildKit cache mount keeps it
+#     out of the committed layer and speeds rebuilds (preferred over
+#     `uv cache clean`). The bare-metal pip path uses --no-cache-dir for this.
+RUN --mount=type=cache,target=/root/.cache/uv set -eux; \
     chmod +x /tmp/install-core.sh; \
+    UV_COMPILE_BYTECODE=1 \
     FITB_APP_DIR=/app \
     FITB_CONTEXT=docker \
     FITB_SKIP_BINARIES=1 \

@@ -29,6 +29,8 @@
 "hostname-prompt.js" = "fox-only"
 "approval-explain.js" = "fox-only"
 "custom-providers.js" = "fox-only"
+"stream-error-retry.js" = "fox-only"
+"chat-model-preselect.js" = "fox-only"
 # Phase 7 — Fox onboarding wizard static files (moved from fork's static/setup.* after Phase 7a removed them):
 "setup.html" = "fox-only"
 "setup.css" = "fox-only"

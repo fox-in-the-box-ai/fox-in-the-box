@@ -55,14 +55,23 @@ jobs:
           bash -n packages/install-core/preflight.sh
           bash -n packages/install-core/install-core.sh
 
-      - name: Run boot-brick bats suite
-        # Scope to the boot-brick files only. The rest of tests/container
-        # (test_install.bats) is a pre-existing install-helper suite with
-        # runner-specific assumptions and is not gated here — tracked for a
-        # separate CI-wiring fix (follow-up filed).
+      - name: Run container boot + drift bats guards
+        # All of these gate build-surface files baked into the image, so run
+        # them before the ~3 min/arch build:
+        #   * boot-brick regressions (#907 hermes.env, #908 BRAVE_API_KEY);
+        #   * the bare-metal SOUL seed in preflight.sh (#1039) — the .deb boots
+        #     via preflight, never entrypoint, so it needs its own gate;
+        #   * extension-script drift (#1032): a webui extension must land in the
+        #     Dockerfile ENV, the install-core list, and webui_static/*.js
+        #     together or it 404s / fails to inject at runtime.
+        # Still ungated: test_install.bats / test_deb_install.sh (runner-specific,
+        # separate follow-up). test_playwright_container_contract.bats runs in
+        # the Workflow Lint gate, not here.
         run: |
           bats tests/container/test_entrypoint_env.bats \
-               tests/container/test_entrypoint_brave_key.bats
+               tests/container/test_entrypoint_brave_key.bats \
+               tests/container/test_preflight_soul.bats \
+               tests/container/test_extension_script_drift.bats
 
   # ── Build per platform, push by digest, export the digest as an artifact.
   # No tag is written at this stage — tagging happens in the merge job once
@@ -710,6 +719,31 @@ jobs:
           docker logs selftest-fox
           exit 1
 
+      - name: "Gateway shim fired: Fox agent plugins applied at boot (#1000)"
+        run: |
+          set -euo pipefail
+          # bootstrap_for_gateway() logs this marker at INFO when the gateway
+          # shim calls register() at REAL boot. A docker-exec python import
+          # cannot observe the gateway's in-process patch state, so assert the
+          # marker in the boot log instead. Hermes centralized logging routes
+          # INFO+ to $HERMES_HOME/logs/agent.log (/data/data/hermes/logs); the
+          # supervisord hermes-gateway stdout/stderr logs under /data/logs are
+          # also checked. Grep after /health so the gateway has finished its
+          # startup logging (no boot race).
+          MARKER='fox agent-plugin bootstrap applied'
+          for i in $(seq 1 12); do
+            if docker exec selftest-fox sh -c \
+                "grep -rFq -- '$MARKER' /data/data/hermes/logs /data/logs/hermes-gateway.log /data/logs/hermes-gateway.err 2>/dev/null"; then
+              echo "✅ gateway shim fired: '$MARKER' present in the boot log"
+              exit 0
+            fi
+            echo "  marker not yet present... ($i/12)"
+            sleep 5
+          done
+          echo "::error::Fox agent-plugin bootstrap marker never appeared — the gateway shim did not fire register() at boot"
+          docker exec selftest-fox sh -c 'ls -R /data/data/hermes/logs /data/logs 2>/dev/null; echo ---; tail -n 40 /data/data/hermes/logs/agent.log 2>/dev/null' || true
+          exit 1
+
       - name: "Phase A: _WELL_KNOWN/_POOL_ID_MAP sync assertions (in-image, hard-fail)"
         run: |
           set -euo pipefail
@@ -719,6 +753,17 @@ jobs:
           # on PATH. The test inserts the agent source dir on sys.path itself.
           docker exec selftest-fox \
             /app/hermes-agent/.venv/bin/python3 /app/fox-overlay/tests/image_selftest_phase_a.py
+
+      - name: "IMDS egress floor: web_extract_tool refuses metadata endpoints (#1050)"
+        run: |
+          set -euo pipefail
+          # Agent deps (httpx) live in the uv venv, and tools.web_tools /
+          # utils.url_safety are only importable with the real hermes-agent on
+          # sys.path — this docker-exec step is their only per-PR home. The test
+          # asserts the SSRF metadata floor refuses IMDS endpoints and never
+          # egresses (the floor rejects by address/name, no DNS, no socket).
+          docker exec selftest-fox \
+            /app/hermes-agent/.venv/bin/python3 /app/fox-overlay/tests/image_selftest_imds.py
 
       - name: "Phase B: real memory activation with a stub key"
         run: |
