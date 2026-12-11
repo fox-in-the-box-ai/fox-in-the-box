@@ -178,7 +178,8 @@ _sync_repo() {
         # applies. On the persistent self-hosted runner a prior build can leave
         # modified tracked files or untracked new-file-patch leftovers in this
         # checkout, which make `git apply` fail or land patches onto dirty
-        # state. $dest is the ephemeral build-time checkout of the Hermes repo,
+        # state. $dest is the build-time checkout of the Hermes repo, which
+        # persists across builds on the self-hosted runner (hence the leftovers),
         # so resetting and cleaning it is safe and intended. (#919)
         git -C "$dest" reset --hard "$tag" --quiet
         git -C "$dest" clean -fdx --quiet

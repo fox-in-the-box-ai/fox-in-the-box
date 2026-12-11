@@ -100,11 +100,17 @@ if [ "$FITB_DEV" = "1" ]; then
     # pip would re-admit the py3.14 override pins uv cannot read (vulnerable
     # Pillow / pynacl) and abort the dev container under `set -euo pipefail`.
     # uv is on the runtime PATH (COPYd into the image); the uv-built venv
-    # carries no pip of its own, so uv drives the install into it.
+    # carries no pip of its own, so uv drives the install into it. Note: a
+    # dependency newly added to a bind-mounted checkout is NOT picked up until
+    # the image is rebuilt (--no-deps reuses the frozen set) — the accepted
+    # tradeoff for a dev container that now boots instead of aborting.
     uv pip install --python /app/hermes-agent/.venv/bin/python3 -e "$APPS_DIR/hermes-agent" --no-deps --quiet
     if [ -f "$APPS_DIR/hermes-webui/pyproject.toml" ] || [ -f "$APPS_DIR/hermes-webui/setup.py" ]; then
         uv pip install --python /app/hermes-agent/.venv/bin/python3 -e "$APPS_DIR/hermes-webui" --no-deps --quiet
     elif [ -f "$APPS_DIR/hermes-webui/requirements.txt" ]; then
+        # Effectively dead today (hermes-webui ships a pyproject.toml, handled
+        # above); kept as a fallback for a checkout that carries only a
+        # requirements.txt.
         uv pip install --python /app/hermes-agent/.venv/bin/python3 -r "$APPS_DIR/hermes-webui/requirements.txt" --quiet
     else
         echo "[entrypoint] WARNING: hermes-webui has no pyproject.toml, setup.py, or requirements.txt — skipping install."
