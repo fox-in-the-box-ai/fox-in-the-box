@@ -41,7 +41,7 @@ Automated and container smoke accumulated across the rollup's four-hat waves on 
 
 ### Founder legs — CANNOT be cleared in-session (human eyes / real hardware / secrets)
 
-- [ ] **Real-hardware `.deb` install smoke (H-DEB) — GATES THE v0.9.0 TAG.** Founder installs `foxinthebox_0.9.0_amd64.deb` on real Ubuntu 22.04 + 24.04 with systemd: boot → Fox persona → memory. The founder chose to SHIP the `.deb` in v0.9.0 (ENABLE_DEB=true), taking this real-hardware leg for the release. arm64 `.deb` install has no automated coverage — amd64-first unless founder validates arm64 hardware.
+- [x] **Real-hardware `.deb` install smoke (H-DEB) — DONE, cleared the v0.9.0 tag gate.** Founder installed `foxinthebox_0.9.0_amd64.deb` on real Ubuntu 22.04 + 24.04 with systemd: boot → Fox persona → memory — clean (founder-confirmed 2026-12-12). The founder chose to SHIP the `.deb` in v0.9.0 (ENABLE_DEB=true) and ran this real-hardware leg for the release. arm64 `.deb` install still has no automated coverage — amd64 validated for this release.
 - [ ] Real-provider-key chat on `:stable` (OpenRouter) end-to-end — needs a paid key.
 - [ ] Tailscale full lifecycle — needs a real tailnet account.
 - [ ] Desktop DMG/exe real-hardware install smoke — carried from v0.8.0 (clean-install advisory still applies).
