@@ -99,7 +99,7 @@ jobs:
             [[ "$n" -gt 0 ]] || { echo "::error::SBOM contains 0 ${eco} components — not an image SBOM (regression of #898)."; exit 1; }
           done
           echo "SBOM describes the image: container component + deb + pypi present."
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           files: sbom.cdx.json
           tag_name: ${{ inputs.tag || github.ref_name }}
