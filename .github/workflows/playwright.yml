@@ -121,6 +121,10 @@ jobs:
             # :dev tag is mutable — a concurrent PR overwrites it).
             REF="${IMAGE}:sha-${SHA}"
             echo "ref=$REF" >> "$GITHUB_OUTPUT"
+            # Image-channel signal (#1109): the candidate carries every
+            # freshly-merged overlay change, so main-only overlay-retirement
+            # pins assert against it.
+            echo "channel=candidate" >> "$GITHUB_OUTPUT"
             # build-container.yml runs concurrently; its merge job publishes
             # this manifest only once both arches build (~6-12 min, up to ~21
             # for arm64 under runner contention). Poll until it exists, then
@@ -141,6 +145,10 @@ jobs:
             # Manual workflow_dispatch has no PR candidate — smoke :stable.
             REF="${IMAGE}:stable"
             echo "ref=$REF" >> "$GITHUB_OUTPUT"
+            # Image-channel signal (#1109): :stable lags main under Option-B
+            # versioning, so main-only overlay-retirement pins skip against it
+            # until a :stable rebuild carries the change.
+            echo "channel=stable" >> "$GITHUB_OUTPUT"
             docker pull "$REF"
           fi
 
@@ -171,6 +179,8 @@ jobs:
         working-directory: qa/playwright
         env:
           PLAYWRIGHT_BASE_URL: http://127.0.0.1:8801
+          # Channel-scopes main-only overlay-retirement pins (#1109).
+          FITB_IMAGE_CHANNEL: ${{ steps.image.outputs.channel }}
         run: pnpm test:e2e:smoke
 
       - name: Run release project
@@ -276,6 +286,9 @@ jobs:
           # targets a container that does not exist on this shard and every
           # cell fails (#1023 Cause A). Must track the --name above.
           FITB_TEST_CONTAINER: fitb-playwright-${{ matrix.shard }}
+          # This job always pulls :stable, so main-only overlay-retirement
+          # pins skip here until a :stable rebuild carries them (#1109).
+          FITB_IMAGE_CHANNEL: stable
         run: pnpm test:e2e:smoke
 
       - name: Upload report on failure
