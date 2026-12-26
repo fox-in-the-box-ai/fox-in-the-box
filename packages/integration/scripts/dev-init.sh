@@ -35,7 +35,11 @@ _readable_as_foxinthebox() {
     fi
 }
 
-if [ ! -d "$HERMES_AGENT/.git" ]; then
+# `-e`, not `-d`: a git submodule's `.git` is a FILE (a `gitdir:` pointer), and
+# `pnpm dev:container` mounts the `forks/` submodules — so require `.git` to
+# EXIST (file or dir), not to be a directory, or this gate false-fails a correct
+# submodule mount and the container exits before the fix below ever runs (#1068).
+if [ ! -e "$HERMES_AGENT/.git" ]; then
     echo "[dev-init] ✗ ERROR: $HERMES_AGENT/.git not found"
     echo "[dev-init]   Did you mount it? -v \$(pwd)/forks/hermes-agent:$HERMES_AGENT"
     STATUS=1
@@ -52,7 +56,8 @@ else
     fi
 fi
 
-if [ ! -d "$HERMES_WEBUI/.git" ]; then
+# `-e` (see hermes-agent note above): submodule `.git` is a file, not a dir.
+if [ ! -e "$HERMES_WEBUI/.git" ]; then
     echo "[dev-init] ✗ ERROR: $HERMES_WEBUI/.git not found"
     echo "[dev-init]   Did you mount it? -v \$(pwd)/forks/hermes-webui:$HERMES_WEBUI"
     STATUS=1
