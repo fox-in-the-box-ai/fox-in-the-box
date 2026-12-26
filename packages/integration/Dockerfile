@@ -54,7 +54,7 @@ ARG LLAMACPP_VERSION=b9026
 # hermes-agent / hermes-webui are copied from forks/ at build time (requires submodules).
 ARG FITB_VERSION=v0.1.0
 ARG FITB_RUNTIME_VERSION=unknown
-# FITB_DEV=1: runtime uses bind-mounted repos under /root/.hermes/ (see dev-init.sh).
+# FITB_DEV=1: runtime uses bind-mounted repos under /opt/fox-dev/ (see dev-init.sh).
 ARG FITB_DEV=0
 
 # ── system dependencies ───────────────────────────────────────────────────────

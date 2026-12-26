@@ -35,8 +35,8 @@ Wraps:
 docker run -it --rm \
   --cap-add=NET_ADMIN --device /dev/net/tun \
   -p 127.0.0.1:8787:8787 \
-  -v $(pwd)/forks/hermes-agent:/root/.hermes/hermes-agent \
-  -v $(pwd)/forks/hermes-webui:/root/.hermes/hermes-webui \
+  -v $(pwd)/forks/hermes-agent:/opt/fox-dev/hermes-agent \
+  -v $(pwd)/forks/hermes-webui:/opt/fox-dev/hermes-webui \
   fox-in-the-box:dev
 ```
 
@@ -63,7 +63,7 @@ For static-asset changes (HTML / JS / CSS in `forks/hermes-webui/static/`), just
 If a mount is missing:
 
 ```
-[dev-init] WARNING: /root/.hermes/hermes-webui/.git not found
+[dev-init] WARNING: /opt/fox-dev/hermes-webui/.git not found
 [dev-init] Make sure both `-v` flags are present (forks/hermes-agent and forks/hermes-webui)
 ```
 
@@ -119,7 +119,7 @@ docker run --rm --cap-add=NET_ADMIN --device /dev/net/tun \
 
 | Symptom                                                                                               | Likely cause                                                                                                                                             | Fix                                                                                                                                                                                                                                                                                                                                                                         |
 | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "Cannot find `/root/.hermes/hermes-agent/.git`"                                                       | Missing or wrong `-v`                                                                                                                                    | Verify both `-v` flags include `:/root/.hermes/...`                                                                                                                                                                                                                                                                                                                         |
+| "Cannot find `/opt/fox-dev/hermes-agent/.git`"                                                        | Missing or wrong `-v`                                                                                                                                    | Verify both `-v` flags include `:/opt/fox-dev/...`                                                                                                                                                                                                                                                                                                                          |
 | "Container still cloning from git"                                                                    | Used `:latest` instead of `:dev`                                                                                                                         | `pnpm build:docker:dev` then `pnpm dev:container`                                                                                                                                                                                                                                                                                                                           |
 | "My code changes don't show up"                                                                       | Service has cached bytecode / open file                                                                                                                  | `supervisorctl restart hermes-webui` (or whichever)                                                                                                                                                                                                                                                                                                                         |
 | "Container won't start, exits in seconds"                                                             | Submodule branch references a Python module not yet checked out                                                                                          | Fix the branch state first; `pnpm dev:container` again                                                                                                                                                                                                                                                                                                                      |
