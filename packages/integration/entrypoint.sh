@@ -114,7 +114,17 @@ if [ "$FITB_DEV" = "1" ]; then
     # tradeoff for a dev container that now boots instead of aborting.
     uv pip install --python /app/hermes-agent/.venv/bin/python3 -e "$APPS_DIR/hermes-agent" --no-deps --quiet
     if [ -f "$APPS_DIR/hermes-webui/pyproject.toml" ] || [ -f "$APPS_DIR/hermes-webui/setup.py" ]; then
-        uv pip install --python /app/hermes-agent/.venv/bin/python3 -e "$APPS_DIR/hermes-webui" --no-deps --quiet
+        # hermes-webui takes its version dynamically via setuptools_scm, but the
+        # bind-mounted submodule's .git is a `gitdir:` pointer to a path OUTSIDE
+        # the mount (../../.git/modules/...), so there is no resolvable git repo
+        # in-container: setuptools-scm raises LookupError and aborts the editable
+        # build under `set -euo pipefail` (#1068). Pin a pretend version (the
+        # versions.toml webui tag) for this one install so it skips the git read.
+        # Scoped to this command and the dev path only; hermes-agent has a static
+        # version and needs no pretend var, and prod (FITB_DEV=0) installs the
+        # baked venv, not an editable mount.
+        SETUPTOOLS_SCM_PRETEND_VERSION_FOR_HERMES_WEBUI="0.52.763" \
+            uv pip install --python /app/hermes-agent/.venv/bin/python3 -e "$APPS_DIR/hermes-webui" --no-deps --quiet
     elif [ -f "$APPS_DIR/hermes-webui/requirements.txt" ]; then
         # Effectively dead today (hermes-webui ships a pyproject.toml, handled
         # above); kept as a fallback for a checkout that carries only a
