@@ -28,6 +28,7 @@ INSTALL_CORE_PATH = REPO_ROOT / "packages" / "install-core" / "install-core.sh"
 # node_modules/coverage/dist hold artifacts, forks/ is upstream source.
 _SKIP_DIRS = {
     ".git",
+    ".claude",
     "forks",
     "node_modules",
     "coverage",
