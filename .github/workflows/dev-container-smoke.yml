@@ -1,0 +1,193 @@
+# .github/workflows/dev-container-smoke.yml
+name: Dev Container Smoke
+
+# Boot the FITB_DEV=1 dev container end-to-end and assert a clean dev boot:
+# gateway + webui RUNNING, /health healthy, and mem0 healthy (validates
+# #1094 — the overlay memory plugins are mirrored into the bind-mounted dev
+# agent tree so `import plugins.memory.mem0_oss` works). The dev path
+# regressed twice under #1068's 3-layer onion with zero CI coverage; this
+# workflow is that coverage. (#1095)
+#
+# Deliberately a SEPARATE workflow from build-container.yml: the dev image is
+# a single-arch, build-arg (FITB_DEV=1), no-push, bind-mount variant and must
+# not entangle the prod multi-arch container gate. It is NOT a required check
+# — dev-only, ~10-15 hosted minutes — so it does not belong on branch
+# protection; keep it off the required-status-check list.
+#
+# Runs on ubuntu-latest (GitHub-hosted amd64), NOT the self-hosted runner:
+# this is a single amd64 build, so it needs none of the arm64 native-runner
+# machinery the prod container build depends on.
+
+on:
+  pull_request:
+    branches: [main]
+    # Only the dev-boot surface. A regression here is invisible until a dev
+    # container fails to start, so gate exactly the files that shape that boot.
+    paths:
+      - 'packages/integration/entrypoint.sh'
+      - 'packages/fox-overlay/agent_memory_plugins/**'
+      - 'packages/integration/scripts/dev-init.sh'
+      - 'packages/install-core/install-core.sh'
+      - 'packages/integration/Dockerfile'
+      - 'package.json'
+      - '.github/workflows/dev-container-smoke.yml'
+  workflow_dispatch:
+
+# A dev-smoke run is ~10-15 min; collapse superseded runs on the same ref.
+concurrency:
+  group: dev-container-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  dev-smoke:
+    name: Dev container boot + mem0 health
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout (with submodules)
+        # Submodules are required: the Dockerfile COPYs forks/hermes-agent and
+        # forks/hermes-webui at build time, and the dev run bind-mounts them.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+
+      - name: Make bind-mount sources readable by the runtime user (uid 999)
+        # dev-init.sh fails loud unless the bind-mounted forks are readable AND
+        # traversable AS foxinthebox (uid 999) — a mount the runtime user cannot
+        # read crash-loops the gateway/webui (#1068). Make it deterministic
+        # rather than trusting the runner umask: `a+rX` grants read to all and
+        # the traverse bit on directories only.
+        run: chmod -R a+rX forks/hermes-agent forks/hermes-webui
+
+      - name: Build dev image (FITB_DEV=1)
+        # Mirrors the `build:docker:dev` recipe in package.json (same Dockerfile,
+        # same build-args, same context), only the tag differs (:dev-ci).
+        run: |
+          set -euo pipefail
+          docker build \
+            -f packages/integration/Dockerfile \
+            -t fox-in-the-box:dev-ci \
+            --build-arg FITB_DEV=1 \
+            --build-arg FITB_VERSION="$(cat VERSION)" \
+            .
+
+      - name: Start dev container
+        # Mirrors the `dev:container` recipe in package.json, minus `-it` and
+        # `--rm` (detached, and the container must survive for teardown-time
+        # diagnostics). Mount targets are the exact paths the entrypoint and
+        # dev-init.sh expect (/opt/fox-dev/*).
+        run: |
+          set -euo pipefail
+          docker run -d \
+            --name dev-fox \
+            --cap-add=NET_ADMIN \
+            --device /dev/net/tun \
+            -p 127.0.0.1:8787:8787 \
+            -v "$PWD/forks/hermes-agent:/opt/fox-dev/hermes-agent" \
+            -v "$PWD/forks/hermes-webui:/opt/fox-dev/hermes-webui" \
+            fox-in-the-box:dev-ci
+
+      - name: Wait for /health to return 200 with a healthy body
+        # Reuses build-container.yml's smoke idiom (HTTP 200 AND a
+        # `"status": "ok"` body, not status-code-only — the #57 lesson), but
+        # with a GENEROUS ~5 min budget: a dev boot does extra runtime work
+        # (`uv pip install -e` of the bind-mounted agent + webui) that the prod
+        # image does at build time. Do NOT import the prod 45s/90s startup gate.
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 60); do
+            RESP=$(curl -fsS http://localhost:8787/health 2>/dev/null) || RESP=""
+            if [[ -n "$RESP" ]] && grep -q '"status": "ok"' <<< "$RESP"; then
+              echo "✅ /health returned 200 with a healthy body on attempt $i"
+              echo "Body: $RESP"
+              exit 0
+            fi
+            if ! grep -q true <<< "$(docker inspect dev-fox --format '{{.State.Running}}')"; then
+              echo "::error::Dev container exited unexpectedly before /health went healthy"
+              docker logs dev-fox
+              exit 1
+            fi
+            echo "  Waiting on dev /health... ($i/60)"
+            sleep 5
+          done
+          echo "::error::Dev container did not return a healthy /health body within 5 minutes"
+          docker logs dev-fox
+          exit 1
+
+      - name: supervisord — gateway + webui RUNNING
+        # supervisorctl lives in the uv venv and the dev-mount socket is under
+        # /run/fitb; a bare `supervisorctl` would not resolve on a docker-exec
+        # PATH, so invoke the venv binary with the explicit conf path (the same
+        # venv + conf the entrypoint and install-core use). Program names are
+        # `hermes-gateway` and `hermes-webui` (install-core.sh).
+        run: |
+          set -euo pipefail
+          STATUS=$(docker exec dev-fox \
+            /app/hermes-agent/.venv/bin/supervisorctl \
+            -c /etc/supervisor/supervisord.conf status) || true
+          echo "$STATUS"
+          if ! grep -Eq '^hermes-gateway[[:space:]]+RUNNING' <<< "$STATUS"; then
+            echo "::error::hermes-gateway is not RUNNING in the dev container"
+            exit 1
+          fi
+          if ! grep -Eq '^hermes-webui[[:space:]]+RUNNING' <<< "$STATUS"; then
+            echo "::error::hermes-webui is not RUNNING in the dev container"
+            exit 1
+          fi
+          echo "✅ hermes-gateway and hermes-webui are RUNNING"
+
+      # mem0 gate here is the entrypoint boot log below — /readyz is not served by the editable dev webui in FITB_DEV=1 mode (#1117).
+      - name: mem0 healthy — memory preflight ran (validates #1094)
+        # The regression #1094 fixes: in the bind-mounted dev agent tree
+        # `import plugins.memory.mem0_oss` fails because the overlay memory
+        # plugins were never copied in, so the boot preflight
+        # (`python3 -m plugins.memory.mem0_oss.preflight`, entrypoint step 5d)
+        # crashes on import and the entrypoint logs "WARN: memory preflight
+        # failed" instead of the preflight's own resolution line. With #1094
+        # merged, the entrypoint mirrors the plugins in and the preflight runs,
+        # emitting exactly one `memory: READY|OFF|ERROR — <reason>` line to the
+        # container stdout. On a keyless CI boot resolution yields OFF ("no
+        # provider configured", severity=off), which is a healthy state.
+        #
+        # Assert on the boot log (docker logs), which captures PID 1 stdout. The
+        # preflight runs before supervisord, so by /health-200 time it has long
+        # since logged; no boot race.
+        run: |
+          set -euo pipefail
+          LOGS=$(docker logs dev-fox 2>&1)
+          if grep -q 'memory preflight failed' <<< "$LOGS"; then
+            echo "::error::entrypoint logged 'memory preflight failed' — the mem0_oss plugin did not import in the dev agent tree (#1094 regression)"
+            grep -nE 'memory|mem0|plugins\.memory' <<< "$LOGS" || true
+            exit 1
+          fi
+          if ! grep -Eq 'memory: (READY|OFF|ERROR)' <<< "$LOGS"; then
+            echo "::error::no 'memory: READY|OFF|ERROR' preflight line in the boot log — the preflight module never produced output"
+            grep -nE 'memory|mem0|plugins\.memory' <<< "$LOGS" || true
+            exit 1
+          fi
+          echo "✅ memory preflight ran — plugin imported in the dev agent tree"
+          grep -E 'memory: (READY|OFF|ERROR)' <<< "$LOGS"
+
+      - name: Diagnostics (on failure)
+        if: failure()
+        run: |
+          echo "::group::docker logs dev-fox"
+          docker logs dev-fox 2>&1 || true
+          echo "::endgroup::"
+          echo "::group::supervisorctl status"
+          docker exec dev-fox /app/hermes-agent/.venv/bin/supervisorctl \
+            -c /etc/supervisor/supervisord.conf status || true
+          echo "::endgroup::"
+          echo "::group::mem0-migrate logs"
+          docker exec dev-fox sh -c 'tail -n 50 /data/logs/mem0-migrate.* 2>/dev/null' || true
+          echo "::endgroup::"
+          echo "::group::/readyz snapshot"
+          curl -fsS http://localhost:8787/readyz || true
+          echo "::endgroup::"
+
+      - name: Teardown
+        if: always()
+        run: docker rm -f dev-fox || true
