@@ -21,6 +21,17 @@ name: Electron lockfile audit
 #   - No in-range fix: bump the offending direct dependency in
 #     packages/electron/package.json (the direct-dep bump path), then regenerate.
 #
+# SECOND TREE (#1065). The mac/Linux electron build installs from the root pnpm
+# workspace lock (pnpm-lock.yaml), a DIFFERENT tree from the npm lock above
+# (which pins the Windows .exe) — so the npm scan alone left the pnpm tree with
+# no advisory coverage at all. This workflow now ALSO scans pnpm-lock.yaml, but
+# REPORT-ONLY (non-failing). pnpm-lock.yaml is the whole-workspace superset lock
+# and today carries pre-existing HIGH/CRITICAL advisories in build-time-only
+# workspace deps (cross-spawn, undici, tar 7.5.x, brace-expansion, unzipper,
+# http-cache-semantics) that never ship in the app bundle; folding it into the
+# hard gate below would turn this check red on unrelated deps by surprise. See
+# the pnpm steps for the full rationale and the promote-to-blocking path.
+#
 # NOTE: keep this OFF branch protection's required-check list while it carries a
 # paths filter. A path-filtered required check never reports on a PR that misses
 # the filter and hangs that PR forever (see lockfile-consistency.yml's rationale
@@ -32,9 +43,10 @@ on:
     paths:
       - 'packages/electron/package-lock.json'
       - 'packages/electron/package.json'
+      - 'pnpm-lock.yaml'
   schedule:
-    # Weekly, so a newly disclosed CVE against the pinned tree surfaces even
-    # when no PR is touching the electron lockfile.
+    # Weekly, so a newly disclosed CVE against either pinned tree (the npm lock
+    # or the pnpm workspace lock) surfaces even when no PR is touching a lockfile.
     - cron: '0 6 * * 1'
   workflow_dispatch: {}
 
@@ -47,7 +59,7 @@ permissions:
 
 jobs:
   audit:
-    name: Scan electron npm lockfile
+    name: Scan electron dependency lockfiles
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -118,6 +130,89 @@ jobs:
               sys.exit(1)
 
           print("No HIGH/CRITICAL advisories (CVSS >= 7.0) in the electron lockfile.")
+          PY
+
+      # --- pnpm (mac/Linux) electron dependency tree (#1065) ----------------
+      # The mac/Linux build installs from the root pnpm workspace lock, a
+      # separate tree from the npm lock scanned above. pnpm-lock.yaml is the
+      # WHOLE-WORKSPACE superset — it cannot be sliced to electron-only deps —
+      # so this covers build-toolchain packages that never ship in the bundle.
+      #
+      # REPORT-ONLY, by design and on evidence: an OSV scan of pnpm-lock.yaml
+      # today reports pre-existing HIGH/CRITICAL (CVSS >= 7.0) advisories in
+      # build-time-only deps (cross-spawn, undici, tar 7.5.x, brace-expansion,
+      # unzipper, http-cache-semantics) — none introduced by this change, none
+      # shipped in the app bundle. Gating the superset would turn the check red
+      # on unrelated deps by surprise, so this step scans and surfaces findings
+      # in the job summary WITHOUT failing. Triage is tracked under #1037. To
+      # promote to blocking, fold pnpm-osv-results.json into the hard gate above
+      # once those build-time advisories are resolved or explicitly accepted.
+      #
+      # `!cancelled()` so the pnpm coverage still runs (and still reports) when
+      # the npm hard gate above fails — the two trees are graded independently.
+      - name: Run OSV-Scanner on the pnpm (mac/Linux) electron lockfile
+        id: scan_pnpm
+        if: ${{ !cancelled() }}
+        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        continue-on-error: true
+        with:
+          scan-args: |-
+            --output=pnpm-osv-results.json
+            --format=json
+            --lockfile=pnpm-lock.yaml
+
+      - name: Report pnpm advisories (non-blocking)
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+
+          # Same grading shape as the hard gate above (CVSS >= 7.0 = HIGH/CRIT),
+          # but report-only: findings are surfaced, never a non-zero exit.
+          THRESHOLD = 7.0  # CVSS v3: HIGH starts at 7.0, CRITICAL at 9.0.
+          summary = ["### pnpm (mac/Linux) electron lockfile — OSV report (#1065)", ""]
+          results = pathlib.Path("pnpm-osv-results.json")
+          if not results.is_file() or results.stat().st_size == 0:
+              # A broken/empty scan warns but does not fail this report-only step.
+              print("::warning::pnpm OSV scan wrote no results — see the scan step log.")
+              summary.append("pnpm OSV scan wrote no results (scan error or no packages).")
+          else:
+              data = json.loads(results.read_text() or "{}")
+              blocking, unscored = [], []
+              for result in data.get("results", []):
+                  for pkg in result.get("packages", []):
+                      meta = pkg.get("package", {})
+                      name, ver = meta.get("name", "?"), meta.get("version", "?")
+                      for grp in pkg.get("groups", []):
+                          ids = ",".join(grp.get("ids", []))
+                          try:
+                              score = float(grp.get("max_severity", ""))
+                          except (TypeError, ValueError):
+                              unscored.append((name, ver, ids))
+                              continue
+                          if score >= THRESHOLD:
+                              blocking.append((name, ver, ids, score))
+
+              for name, ver, ids in unscored:
+                  print(f"::warning::unscored advisory (no CVSS) in {name}@{ver}: {ids}")
+
+              if blocking:
+                  print("HIGH/CRITICAL advisories in pnpm-lock.yaml (report-only, #1065):")
+                  summary.append(
+                      f"{len(blocking)} HIGH/CRITICAL advisory group(s) (CVSS >= {THRESHOLD}) "
+                      "in the pnpm (mac/Linux) tree — build-time only, report-only (not blocking):"
+                  )
+                  for name, ver, ids, score in sorted(blocking, key=lambda x: -x[3]):
+                      print(f"  {name}@{ver}  CVSS {score}  {ids}")
+                      summary.append(f"- `{name}@{ver}` CVSS {score} — {ids}")
+              else:
+                  print("No HIGH/CRITICAL advisories (CVSS >= 7.0) in pnpm-lock.yaml.")
+                  summary.append("No HIGH/CRITICAL advisories (CVSS >= 7.0) in the pnpm tree.")
+
+          step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if step_summary:
+              with open(step_summary, "a", encoding="utf-8") as fh:
+                  fh.write("\n".join(summary) + "\n")
           PY
 
   # Weekly cron failures are silent — on a scheduled run there is no PR check
