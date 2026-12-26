@@ -151,7 +151,6 @@ jobs:
       # `!cancelled()` so the pnpm coverage still runs (and still reports) when
       # the npm hard gate above fails — the two trees are graded independently.
       - name: Run OSV-Scanner on the pnpm (mac/Linux) electron lockfile
-        id: scan_pnpm
         if: ${{ !cancelled() }}
         uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
         continue-on-error: true
@@ -163,6 +162,10 @@ jobs:
 
       - name: Report pnpm advisories (non-blocking)
         if: ${{ !cancelled() }}
+        # Belt-and-suspenders: continue-on-error guarantees this report-only
+        # step can never fail the audit job even on an unforeseen parser input;
+        # the loader's guards below keep the surfaced output clean regardless.
+        continue-on-error: true
         run: |
           python3 - <<'PY'
           import json, os, pathlib
@@ -172,12 +175,26 @@ jobs:
           THRESHOLD = 7.0  # CVSS v3: HIGH starts at 7.0, CRITICAL at 9.0.
           summary = ["### pnpm (mac/Linux) electron lockfile — OSV report (#1065)", ""]
           results = pathlib.Path("pnpm-osv-results.json")
-          if not results.is_file() or results.stat().st_size == 0:
-              # A broken/empty scan warns but does not fail this report-only step.
-              print("::warning::pnpm OSV scan wrote no results — see the scan step log.")
-              summary.append("pnpm OSV scan wrote no results (scan error or no packages).")
+
+          def _load_results(path):
+              # Report-only contract: a missing, empty, corrupt/partial, or
+              # non-object scan output (interrupted write, disk-full, non-UTF8
+              # bytes, a bare JSON scalar) must never raise — return None and
+              # surface it as "no results" below.
+              if not path.is_file() or path.stat().st_size == 0:
+                  return None
+              try:
+                  parsed = json.loads(path.read_text())
+              except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+                  return None
+              return parsed if isinstance(parsed, dict) else None
+
+          data = _load_results(results)
+          if data is None:
+              # A missing/empty/corrupt scan warns but does not fail this step.
+              print("::warning::pnpm OSV scan produced no usable results — see the scan step log.")
+              summary.append("pnpm OSV scan produced no usable results (scan error, empty, or corrupt).")
           else:
-              data = json.loads(results.read_text() or "{}")
               blocking, unscored = [], []
               for result in data.get("results", []):
                   for pkg in result.get("packages", []):
