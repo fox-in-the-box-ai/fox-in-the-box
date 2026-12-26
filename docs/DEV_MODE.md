@@ -51,6 +51,11 @@ docker exec -it <container> supervisorctl -c /etc/supervisor/supervisord.conf re
 
 For static-asset changes (HTML / JS / CSS in `forks/hermes-webui/static/`), just hard-refresh the browser — webui serves static files directly from the bind mount.
 
+> **Memory plugins come from the baked overlay, not the mount.** On every dev-container start, the entrypoint copies the Fox memory plugins from the image's baked `/app/fox-overlay/agent_memory_plugins/` into the bind-mounted agent checkout at `forks/hermes-agent/plugins/memory/` (mirroring what `install-core.sh` bakes into a production image), so `import plugins.memory.mem0_oss` resolves in dev. Two consequences:
+>
+> - The copied `plugins/memory/mem0_oss/` shows up as **untracked** in your `forks/hermes-agent` checkout. Do **not** commit it into the virgin fork — it is overlay content owned by `packages/fox-overlay/`, re-copied on every container start.
+> - Editing the `mem0_oss` plugin in dev requires an **image rebuild** (`pnpm build:docker:dev`) to take effect — it ships from the baked `/app/fox-overlay`, not a live mount. Same tradeoff as the `--no-deps` editable install, where a newly added dependency isn't picked up until the image is rebuilt.
+
 ## Expected startup output
 
 ```
