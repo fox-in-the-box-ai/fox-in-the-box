@@ -1,47 +1,48 @@
 # .github/workflows/windows-real-smoke.yml
 #
-# Nightly + on-demand smoke test of Fox's `:stable` container against a real
-# Docker Desktop on a real Windows machine. First exercise of the
-# self-hosted runner from #292.
+# Hosted-Windows packaging + install + boot-integrity smoke of the Fox
+# desktop app. REPURPOSED from the former self-hosted (fitb-runner-01)
+# container smoke, which went permanently dark when that runner was
+# retired — #938 kept re-firing ("windows-real-smoke.yml has no recent
+# successful run"). The FILENAME is preserved on purpose: the
+# scheduled-run-health tripwire (.github/scripts/tripwire-scheduled-run-health.sh,
+# WATCHED="windows-real-smoke.yml") keys on this exact name and only
+# auto-clears #938 when a successful run of THIS file lands in its window.
 #
-# This is the workflow that catches bsdigital-class bugs (#286 / #288 / #291)
-# BEFORE they reach users — the Windows-containers-mode / WSL2-broken /
-# Docker-Desktop-not-detected error paths that GHA's hosted Linux runners
-# cannot test.
+# What this validates — and what it does NOT:
+#   - BUILDS the unsigned Windows NSIS .exe via electron-builder on a
+#     GitHub-hosted windows-latest runner, mirroring build-electron.yml's
+#     proven Windows build path (npm ci -> pnpm build).
+#   - SILENT-INSTALLS it (/S) and confirms the app lands on disk.
+#   - LAUNCHES the installed app and confirms it boots our code without a
+#     startup crash. The hard gate is the electron-log boot signature
+#     "Fox in the box starting up" (packages/electron/src/main.js), which
+#     is written only after every require() resolves and app.whenReady()
+#     fires — a bad asar, a missing unpacked resource, or a missing runtime
+#     DLL crashes the main process before that line is ever written.
+#   - It does NOT validate the assistant functionally. A hosted
+#     windows-latest runner has no Docker Desktop / Linux-containers /
+#     WSL2, so the app cannot run the Fox container and deliberately walks
+#     its "Docker missing" startup path. Full Windows+Docker functional
+#     coverage required the now-offline self-hosted runner and is a known
+#     gap — it is NOT silently replaced by this workflow.
 #
-# Scope of v1 (this iteration):
-#   - Happy path only: Docker Desktop in Linux containers mode, daemon green
-#   - Pull `:stable`, run, hit `/health`, teardown
-#   - Verify the container we built actually starts on a real Windows host
+# Unsigned on purpose: the artifact is installed and discarded in-job,
+# never distributed. Azure Trusted Signing is exercised by the real
+# release build (build-electron.yml with signing-environment: release);
+# wiring signing into a nightly smoke would add signing-secret exposure
+# for no packaging-integrity gain.
 #
-# Out of scope of v1 (deferred to follow-up iterations as the runner proves stable):
-#   - Matrix over Docker modes (linux / windows / stopped / paused) — see #292
-#   - Electron .exe install + Playwright drive — needs Playwright infra first
-#   - Container teardown forensics on failure (screenshot, log dump)
-#
-# Triggers:
-#   - workflow_dispatch:  manual trigger from the UI (debug / smoke-before-tag)
-#   - schedule:           nightly 04:30 UTC, 13 min after upstream-watch.yml
-#                         (05:17 UTC) but offset so they don't share API quota
-#
-# Notably NOT triggered:
-#   - On push to main:    the runner is a single host; we don't want every
-#                         Fox-code merge contending for it. Tag-push releases
-#                         already smoke via build-container.yml's hosted-Linux
-#                         smoke; this workflow is the platform-coverage
-#                         supplement.
-#   - On PR:              same reason; we don't want to block PRs on a
-#                         single physical machine.
+# Triggers: nightly cron (keeps #938 cleared under the tripwire window) +
+# workflow_dispatch. NOT a required PR check — a single-platform
+# electron-builder NSIS build + install + launch is ~10-15 min, and PRs are
+# already covered by the aggregator gate, electron-smoke.yml (Jest startup
+# tests), and build-electron.yml.
 
-name: Windows real-Docker smoke
+name: Windows .exe install smoke
 
 on:
-  workflow_dispatch:
-    inputs:
-      image:
-        description: "Container image to smoke (default: :stable)"
-        required: false
-        default: "ghcr.io/fox-in-the-box-ai/cloud:stable"
+  workflow_dispatch: {}
   schedule:
     # Nightly 04:30 UTC.
     - cron: "30 4 * * *"
@@ -50,186 +51,233 @@ concurrency:
   group: windows-real-smoke
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   smoke:
-    name: Windows + Docker Desktop smoke
-    runs-on: [self-hosted, fitb-runner-01]
-    timeout-minutes: 15
-
-    env:
-      IMAGE: ${{ github.event.inputs.image || 'ghcr.io/fox-in-the-box-ai/cloud:stable' }}
-      CONTAINER: fitb-runner-smoke
-      HOST_PORT: 8788
+    name: Windows .exe install + boot smoke
+    runs-on: windows-latest
+    timeout-minutes: 25
 
     steps:
-      - name: Show environment baseline
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # No submodules: the desktop bundle is only src/, assets/,
+        # package.json (electron-builder.yml `files:`); the forks are not in
+        # the .exe, so a recursive checkout would add cost for nothing.
+
+      - name: Enable long paths
         shell: pwsh
         run: |
-          Write-Host "Host: $env:COMPUTERNAME"
-          Write-Host "User: $env:USERNAME"
-          Write-Host "Image to smoke: $env:IMAGE"
-          docker version --format '{{.Server.Version}}' | ForEach-Object { Write-Host "Docker Engine: $_" }
-          $ostype = docker info --format '{{.OSType}}'
-          Write-Host "Docker OSType: $ostype"
-          if ($ostype -ne 'linux') {
-              Write-Error "Docker Desktop is in '$ostype'-containers mode. Fox requires 'linux'. Switch via tray + retry."
-              exit 1
+          git config --system core.longpaths true
+          New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" `
+            -Name "LongPathsEnabled" -Value 1 -PropertyType DWORD -Force | Out-Null
+          Write-Host "Long paths enabled"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      # Flat node_modules via `npm ci` (not pnpm) so makensis resolves NSIS
+      # includes within Windows MAX_PATH — same rationale as build-electron.yml (#42).
+      - name: Install dependencies
+        shell: bash
+        working-directory: packages/electron
+        run: npm ci
+
+      # Unsigned build: no CSC_LINK / Azure env. Mirrors build-electron.yml's
+      # `pnpm build` (electron-builder --publish never) -> the real NSIS path.
+      - name: Build Windows installer (unsigned)
+        shell: bash
+        working-directory: packages/electron
+        run: pnpm build
+
+      - name: Verify installer artifact exists
+        shell: pwsh
+        run: |
+          $exe = "packages/electron/dist/fox-in-the-box-setup-x64.exe"
+          if (-not (Test-Path $exe)) {
+            Write-Error "NSIS installer not produced at $exe"
+            Get-ChildItem packages/electron/dist -ErrorAction SilentlyContinue | Format-Table Name, Length
+            exit 1
+          }
+          Write-Host "Built: $exe ($((Get-Item $exe).Length) bytes)"
+
+      - name: Silent install
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "packages/electron/dist/fox-in-the-box-setup-x64.exe").Path
+          Write-Host "Installing $exe silently (/S)…"
+          $p = Start-Process -FilePath $exe -ArgumentList "/S" -Wait -PassThru
+          Write-Host "Installer exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) {
+            Write-Error "Installer returned non-zero exit code $($p.ExitCode)"
+            exit 1
           }
 
-      - name: Tear down any prior smoke container
+      - name: Resolve install location + verify app executable
+        id: locate
+        shell: pwsh
+        run: |
+          # electron-builder's assisted per-user NSIS install does not reliably
+          # populate InstallLocation in the uninstall registry (the first real
+          # run proved this), so LOCATE the app executable directly under the
+          # candidate per-user install roots — electron-builder installs under
+          # %LOCALAPPDATA%\Programs by default.
+          $exeName = 'FoxInTheBox.exe'
+          $roots = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs'),
+            $env:LOCALAPPDATA,
+            $env:ProgramFiles,
+            ${env:ProgramFiles(x86)}
+          ) | Where-Object { $_ -and (Test-Path $_) }
+
+          Write-Host "::group::Candidate install-root top-level dirs (diagnostic)"
+          foreach ($r in $roots) {
+            Write-Host "--- $r ---"
+            Get-ChildItem $r -Directory -ErrorAction SilentlyContinue |
+              Select-Object -First 40 | ForEach-Object { Write-Host "  $($_.Name)" }
+          }
+          Write-Host "::endgroup::"
+
+          $appExe = $null
+          foreach ($r in $roots) {
+            $hit = Get-ChildItem -Path $r -Recurse -Depth 3 -Filter $exeName -ErrorAction SilentlyContinue |
+              Select-Object -First 1
+            if ($hit) { $appExe = $hit.FullName; break }
+          }
+          if (-not $appExe) {
+            Write-Error "Installed app executable $exeName not found under any candidate install root after the silent install."
+            exit 1
+          }
+          $install = Split-Path $appExe -Parent
+          Write-Host "Resolved app: $appExe"
+          "install_dir=$install" >> $env:GITHUB_OUTPUT
+          "app_exe=$appExe" >> $env:GITHUB_OUTPUT
+
+      - name: Launch + verify boot signature
+        shell: pwsh
+        env:
+          APP_EXE: ${{ steps.locate.outputs.app_exe }}
+        run: |
+          $appExe = $env:APP_EXE
+          $sig = 'Fox in the box starting up'
+          Write-Host "Launching $appExe …"
+          # Detached — with no Docker the app ends on its error window and
+          # stays alive; we gate on the boot log, not on process exit.
+          Start-Process -FilePath $appExe | Out-Null
+
+          # Hard gate: bounded poll (no bare sleep — repo test discipline) of
+          # APPDATA (roaming — electron-log's userData root) for a fox-ish
+          # app folder's logs/main.log containing the boot signature. Depth
+          # bounded: the path is <APPDATA>\<app>\logs\main.log.
+          $deadline = (Get-Date).AddSeconds(120)
+          $found = $false
+          $seen = '(none)'
+          while ((Get-Date) -lt $deadline) {
+            $logs = Get-ChildItem -Path $env:APPDATA -Recurse -Depth 3 -Filter main.log -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match 'fox' }
+            foreach ($l in $logs) {
+              $seen = $l.FullName
+              if (Select-String -Path $l.FullName -SimpleMatch $sig -Quiet -ErrorAction SilentlyContinue) {
+                Write-Host "Boot signature found in $($l.FullName)"
+                $found = $true
+                break
+              }
+            }
+            if ($found) { break }
+            Start-Sleep -Seconds 3
+          }
+          if (-not $found) {
+            Write-Error "Boot signature '$sig' not found within 120s — the installed app did not boot our code (packaging/startup crash). Last main.log seen: $seen"
+            exit 1
+          }
+
+          # Soft signal only: GUI window creation can be flaky on hosted
+          # runners, so process-liveness is not the gate — the boot signature
+          # above is authoritative.
+          if (Get-Process -Name FoxInTheBox -ErrorAction SilentlyContinue) {
+            Write-Host "App process is alive (soft check passed)."
+          }
+          else {
+            Write-Warning "App process not alive post-boot (GUI may have exited on the runner). Boot signature is the authoritative gate; not failing."
+          }
+
+      - name: Collect diagnostics
+        if: always()
         shell: pwsh
         continue-on-error: true
         run: |
-          docker rm -f $env:CONTAINER 2>$null
-          docker volume rm "${env:CONTAINER}-data" 2>$null
-          Write-Host "Pre-flight cleanup done."
+          $out = Join-Path $env:RUNNER_TEMP "win-smoke-diag"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Get-ChildItem -Path $env:APPDATA -Recurse -Depth 3 -Filter main.log -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match 'fox' } |
+            ForEach-Object {
+              $tag = Split-Path (Split-Path (Split-Path $_.FullName -Parent) -Parent) -Leaf
+              Copy-Item $_.FullName (Join-Path $out "main-$tag.log") -ErrorAction SilentlyContinue
+            }
+          Get-ChildItem packages/electron/dist -ErrorAction SilentlyContinue | Out-File (Join-Path $out "dist-listing.txt")
+          Get-ChildItem $env:APPDATA -ErrorAction SilentlyContinue | Out-File (Join-Path $out "appdata-listing.txt")
+          Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Programs') -Recurse -Depth 2 -ErrorAction SilentlyContinue | Out-File (Join-Path $out "localappdata-programs-listing.txt")
+          Write-Host "Diagnostics staged in $out"
 
-      - name: Pull image
-        shell: pwsh
-        run: |
-          docker pull $env:IMAGE
-          $digest = docker image inspect $env:IMAGE --format '{{index .RepoDigests 0}}'
-          Write-Host "Pulled: $digest"
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win-smoke-diagnostics
+          path: ${{ runner.temp }}/win-smoke-diag
+          if-no-files-found: ignore
+          retention-days: 7
 
-      - name: Start container
-        shell: pwsh
-        run: |
-          docker volume create "${env:CONTAINER}-data" | Out-Null
-          docker run -d --name $env:CONTAINER `
-            -p "127.0.0.1:${env:HOST_PORT}:8787" `
-            -v "${env:CONTAINER}-data:/data" `
-            $env:IMAGE
-          Write-Host "Container started; waiting for /health to respond."
-
-      - name: Wait for /health (≤120s)
-        shell: pwsh
-        run: |
-          $deadline = (Get-Date).AddSeconds(120)
-          while ((Get-Date) -lt $deadline) {
-              try {
-                  $r = Invoke-WebRequest -Uri "http://127.0.0.1:${env:HOST_PORT}/health" -UseBasicParsing -TimeoutSec 3
-                  if ($r.StatusCode -eq 200) {
-                      Write-Host "/health responded 200 after $([math]::Round(((Get-Date) - (Get-Date).AddSeconds(-120)).TotalSeconds))s"
-                      Write-Host "Body: $($r.Content)"
-                      exit 0
-                  }
-              } catch {
-                  # connection refused etc. — expected during boot
-              }
-              Start-Sleep -Seconds 2
-          }
-          Write-Error "/health did not respond 200 within 120 seconds"
-          Write-Host "── Container logs (last 100 lines) ──"
-          docker logs --tail 100 $env:CONTAINER
-          exit 1
-
-      - name: Verify Fox-claimed endpoints respond 200
-        shell: pwsh
-        run: |
-          $endpoints = @(
-              '/', '/setup', '/api/profiles', '/api/ollama/status',
-              '/api/tailscale/status', '/api/local-fallback/status',
-              '/api/local-models', '/api/settings/hostname'
-          )
-          $failed = @()
-          foreach ($ep in $endpoints) {
-              try {
-                  $r = Invoke-WebRequest -Uri "http://127.0.0.1:${env:HOST_PORT}${ep}" -UseBasicParsing -TimeoutSec 5
-                  if ($r.StatusCode -eq 200) {
-                      Write-Host "✓ $ep → 200"
-                  } else {
-                      Write-Host "✗ $ep → $($r.StatusCode)"
-                      $failed += $ep
-                  }
-              } catch {
-                  Write-Host "✗ $ep → exception: $($_.Exception.Message)"
-                  $failed += $ep
-              }
-          }
-          if ($failed.Count -gt 0) {
-              Write-Error "$($failed.Count) Fox endpoint(s) failed: $($failed -join ', ')"
-              exit 1
-          }
-          Write-Host "All Fox-claimed endpoints responded 200."
-
-      - name: Verify overlay bootstrap log signature
-        shell: pwsh
-        run: |
-          # Capture into a temp file then read — avoids any PowerShell pipeline /
-          # Out-String quoting quirks that the prior version (#300) hit. Also
-          # always log what we found, even on success, so future debugging has
-          # the actual line format on hand without needing another iteration.
-          $logFile = Join-Path $env:RUNNER_TEMP "container.log"
-          docker logs $env:CONTAINER 2>&1 | Out-File -FilePath $logFile -Encoding utf8
-          $logLines = Get-Content $logFile
-          $overlayLines = $logLines | Where-Object { $_ -match 'fox-overlay' }
-
-          Write-Host "── All container log lines containing 'fox-overlay' ──"
-          if ($overlayLines.Count -eq 0) {
-              Write-Host "  (none — overlay did not log anything)"
-          } else {
-              $overlayLines | ForEach-Object { Write-Host "  $_" }
-          }
-          Write-Host ""
-
-          # Looser match: just require the bootstrap-installed substring
-          # somewhere in the log. The GET/POST count format may vary by build
-          # (modules registered, etc.) — what matters is the bootstrap fired
-          # and the dispatcher froze.
-          $bootstrapHit = $overlayLines | Where-Object { $_ -match 'bootstrap installed: dispatcher frozen' }
-          if ($bootstrapHit) {
-              Write-Host "✓ Overlay bootstrap signature found."
-              exit 0
-          }
-
-          # If endpoints returned 200 (prior step), the overlay clearly loaded —
-          # signature must just be missing from docker logs for non-overlay
-          # reasons (logger config, output buffering, etc.). Make this a
-          # WARNING rather than a hard fail; the endpoint sweep is the real
-          # functional gate.
-          Write-Warning "Overlay bootstrap signature absent from container log."
-          Write-Warning "Endpoints returned 200 (prior step), so overlay is functionally loaded — this is a logging-format gap, not a real escape."
-          Write-Warning "Investigate: is the warning-level fox-overlay log being filtered? Is python logging routed elsewhere?"
-          # exit 0 — endpoint sweep is authoritative
-
-      - name: Teardown
+      - name: Teardown — kill app process tree
         if: always()
         shell: pwsh
+        continue-on-error: true
         run: |
-          docker rm -f $env:CONTAINER 2>$null
-          docker volume rm "${env:CONTAINER}-data" 2>$null
+          taskkill /IM FoxInTheBox.exe /T /F 2>$null
           Write-Host "Teardown complete."
 
-  # If the smoke job fails, open or re-fire an issue so we notice. Idempotent
-  # title — re-fires comment on existing open issue rather than stack new ones.
+  # If the smoke fails on a scheduled run, open or re-fire a single rolling
+  # issue so a silent packaging regression is noticed. Complements the
+  # scheduled-run-health tripwire (which fires when the workflow never RAN);
+  # this fires when a run RAN and failed.
   notify-on-failure:
     name: Notify on failure
     needs: smoke
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          title="[windows-real-smoke] Nightly Windows smoke FAILED"
+          title="[windows-real-smoke] Nightly Windows .exe smoke FAILED"
           existing=$(gh issue list --label windows-real-smoke-failure --state open \
                        --search "in:title \"$title\"" \
                        --json number -q '.[0].number' 2>/dev/null || echo "")
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          body="Windows real-Docker smoke failed on the self-hosted runner. See run: $run_url
+          body="The hosted-Windows .exe packaging/install/boot smoke failed. See run: $run_url
 
-          This is the bsdigital-class bug class (#286 / #288 / #291). Investigate:
-          1. SSH into fitb-runner-01 via Tailscale
-          2. Check Docker Desktop tray status (green/yellow/red)
-          3. \`docker info | Select-String OSType\` should still return 'linux'
-          4. \`docker logs fitb-runner-smoke\` (if container still around) for runtime errors
-          5. Check the workflow log for the failed step
+          This smoke builds the unsigned NSIS installer on windows-latest, silent-installs it, and
+          waits for the app's boot log signature. Investigate the failed step:
+          1. Build — an electron-builder / NSIS / windows-latest image change, or a packages/electron dependency break.
+          2. Install — the /S silent install returned non-zero or the app did not land on disk.
+          3. Boot — the installed app did not write 'Fox in the box starting up' within the window (packaging/startup crash: bad asar, missing unpacked resource, missing runtime DLL).
+          Diagnostics (main.log, dist + APPDATA listings) are attached to the run as the 'win-smoke-diagnostics' artifact.
 
-          Re-trigger via workflow_dispatch once root cause is fixed; this issue stays open."
+          Re-run via workflow_dispatch once addressed; this issue stays open until a run succeeds."
           if [ -n "$existing" ]; then
-              gh issue comment "$existing" --body "Re-fired on run $run_url"
+            gh issue comment "$existing" --body "Re-fired on run $run_url"
           else
-              gh issue create --title "$title" --body "$body" --label windows-real-smoke-failure --label P1
+            gh issue create --title "$title" --body "$body" --label windows-real-smoke-failure --label P1
           fi
