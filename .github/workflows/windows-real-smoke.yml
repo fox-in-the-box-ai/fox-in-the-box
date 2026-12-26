@@ -96,8 +96,6 @@ jobs:
         shell: bash
         working-directory: packages/electron
         run: pnpm build
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Verify installer artifact exists
         shell: pwsh
@@ -126,37 +124,39 @@ jobs:
         id: locate
         shell: pwsh
         run: |
-          # electron-builder NSIS (perMachine:false) registers a per-user
-          # uninstall key under HKCU. Find ours by DisplayName and read
-          # InstallLocation rather than hardcoding the path.
+          # electron-builder's assisted per-user NSIS install does not reliably
+          # populate InstallLocation in the uninstall registry (the first real
+          # run proved this), so LOCATE the app executable directly under the
+          # candidate per-user install roots — electron-builder installs under
+          # %LOCALAPPDATA%\Programs by default.
+          $exeName = 'FoxInTheBox.exe'
           $roots = @(
-            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
-            'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
-            'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
-          )
-          $install = $null
-          foreach ($root in $roots) {
-            if (-not (Test-Path $root)) { continue }
-            foreach ($k in Get-ChildItem $root -ErrorAction SilentlyContinue) {
-              $props = Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue
-              if ($props.DisplayName -like 'Fox in the Box*' -and $props.InstallLocation) {
-                $install = $props.InstallLocation
-                break
-              }
-            }
-            if ($install) { break }
+            (Join-Path $env:LOCALAPPDATA 'Programs'),
+            $env:LOCALAPPDATA,
+            $env:ProgramFiles,
+            ${env:ProgramFiles(x86)}
+          ) | Where-Object { $_ -and (Test-Path $_) }
+
+          Write-Host "::group::Candidate install-root top-level dirs (diagnostic)"
+          foreach ($r in $roots) {
+            Write-Host "--- $r ---"
+            Get-ChildItem $r -Directory -ErrorAction SilentlyContinue |
+              Select-Object -First 40 | ForEach-Object { Write-Host "  $($_.Name)" }
           }
-          if (-not $install -or -not (Test-Path $install)) {
-            Write-Error "Could not resolve install location from the uninstall registry keys."
+          Write-Host "::endgroup::"
+
+          $appExe = $null
+          foreach ($r in $roots) {
+            $hit = Get-ChildItem -Path $r -Recurse -Depth 3 -Filter $exeName -ErrorAction SilentlyContinue |
+              Select-Object -First 1
+            if ($hit) { $appExe = $hit.FullName; break }
+          }
+          if (-not $appExe) {
+            Write-Error "Installed app executable $exeName not found under any candidate install root after the silent install."
             exit 1
           }
-          $appExe = Join-Path $install "FoxInTheBox.exe"
-          if (-not (Test-Path $appExe)) {
-            Write-Error "Installed app executable not found at $appExe"
-            Get-ChildItem $install -ErrorAction SilentlyContinue | Format-Table Name, Length
-            exit 1
-          }
-          Write-Host "Installed to: $install"
+          $install = Split-Path $appExe -Parent
+          Write-Host "Resolved app: $appExe"
           "install_dir=$install" >> $env:GITHUB_OUTPUT
           "app_exe=$appExe" >> $env:GITHUB_OUTPUT
 
@@ -218,11 +218,12 @@ jobs:
           Get-ChildItem -Path $env:APPDATA -Recurse -Depth 3 -Filter main.log -ErrorAction SilentlyContinue |
             Where-Object { $_.FullName -match 'fox' } |
             ForEach-Object {
-              $tag = Split-Path (Split-Path $_.FullName -Parent) -Leaf
+              $tag = Split-Path (Split-Path (Split-Path $_.FullName -Parent) -Parent) -Leaf
               Copy-Item $_.FullName (Join-Path $out "main-$tag.log") -ErrorAction SilentlyContinue
             }
           Get-ChildItem packages/electron/dist -ErrorAction SilentlyContinue | Out-File (Join-Path $out "dist-listing.txt")
           Get-ChildItem $env:APPDATA -ErrorAction SilentlyContinue | Out-File (Join-Path $out "appdata-listing.txt")
+          Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Programs') -Recurse -Depth 2 -ErrorAction SilentlyContinue | Out-File (Join-Path $out "localappdata-programs-listing.txt")
           Write-Host "Diagnostics staged in $out"
 
       - name: Upload diagnostics
