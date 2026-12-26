@@ -9,7 +9,7 @@ DATA_VERSION_FILE="/data/version.txt"
 APP_VERSION_FILE="/app/version.txt"
 APPS_DIR="/data/apps"
 FITB_VERSION=$(cat "$APP_VERSION_FILE" 2>/dev/null || echo "v0.1.0")
-FITB_DEV=${FITB_DEV:-0}  # 1 = bind mounts at /root/.hermes/* (see dev-init.sh)
+FITB_DEV=${FITB_DEV:-0}  # 1 = bind mounts at /opt/fox-dev/* (see dev-init.sh)
 
 # ── 1. First-run detection ─────────────────────────────────────────────────────
 if [ ! -f "$ONBOARDING_FLAG" ]; then
@@ -62,7 +62,7 @@ fi
 # ── 2. Hermes app trees under /data/apps (supervisord paths) ───────────────────
 # Production: repos are baked into the image at /app/hermes-* ; entrypoint places
 # symlinks at /data/apps/hermes-* so the /data volume stays user state only.
-# Dev (FITB_DEV=1): symlinks point at bind mounts under /root/.hermes/
+# Dev (FITB_DEV=1): symlinks point at bind mounts under /opt/fox-dev/
 _link_hermes_app() {
     local name="$1"
     local src="$2"
@@ -82,14 +82,22 @@ _link_hermes_app() {
 }
 
 if [ "$FITB_DEV" = "1" ]; then
-    echo "[entrypoint] Dev mode — Hermes repos from bind mounts (/root/.hermes/)"
+    echo "[entrypoint] Dev mode — Hermes repos from bind mounts (/opt/fox-dev/)"
+    # Ensure the dev-mount parent is world-traversable so the foxinthebox runtime
+    # user (uid 999) can reach the bind-mounted trees. The mounts live OUT of
+    # /root (0700, root-only) per #1068 — mirrors install-core.sh relocating the
+    # uv-managed interpreter out of /root for the same reason. Docker auto-creates
+    # the mount targets as root; this guarantees the parent's 0755 bits before
+    # dev-init.sh probes readability as foxinthebox.
+    mkdir -p /opt/fox-dev
+    chmod 0755 /opt/fox-dev
     if [ -x "/app/scripts/dev-init.sh" ]; then
         /app/scripts/dev-init.sh
     else
         echo "[entrypoint] WARNING: /app/scripts/dev-init.sh not found"
     fi
-    _link_hermes_app hermes-agent "/root/.hermes/hermes-agent"
-    _link_hermes_app hermes-webui "/root/.hermes/hermes-webui"
+    _link_hermes_app hermes-agent "/opt/fox-dev/hermes-agent"
+    _link_hermes_app hermes-webui "/opt/fox-dev/hermes-webui"
     echo "[entrypoint] Installing Hermes packages from bind mounts (editable) ..."
     # Install the editable packages INTO the runtime venv, not the base
     # python 3.14 that a bare `pip` resolves to (/usr/local/bin/pip): the
@@ -106,7 +114,17 @@ if [ "$FITB_DEV" = "1" ]; then
     # tradeoff for a dev container that now boots instead of aborting.
     uv pip install --python /app/hermes-agent/.venv/bin/python3 -e "$APPS_DIR/hermes-agent" --no-deps --quiet
     if [ -f "$APPS_DIR/hermes-webui/pyproject.toml" ] || [ -f "$APPS_DIR/hermes-webui/setup.py" ]; then
-        uv pip install --python /app/hermes-agent/.venv/bin/python3 -e "$APPS_DIR/hermes-webui" --no-deps --quiet
+        # hermes-webui takes its version dynamically via setuptools_scm, but the
+        # bind-mounted submodule's .git is a `gitdir:` pointer to a path OUTSIDE
+        # the mount (../../.git/modules/...), so there is no resolvable git repo
+        # in-container: setuptools-scm raises LookupError and aborts the editable
+        # build under `set -euo pipefail` (#1068). Pin a pretend version (the
+        # versions.toml webui tag) for this one install so it skips the git read.
+        # Scoped to this command and the dev path only; hermes-agent has a static
+        # version and needs no pretend var, and prod (FITB_DEV=0) installs the
+        # baked venv, not an editable mount.
+        SETUPTOOLS_SCM_PRETEND_VERSION_FOR_HERMES_WEBUI="0.52.763" \
+            uv pip install --python /app/hermes-agent/.venv/bin/python3 -e "$APPS_DIR/hermes-webui" --no-deps --quiet
     elif [ -f "$APPS_DIR/hermes-webui/requirements.txt" ]; then
         # Effectively dead today (hermes-webui ships a pyproject.toml, handled
         # above); kept as a fallback for a checkout that carries only a
