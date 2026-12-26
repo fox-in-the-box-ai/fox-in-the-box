@@ -72,6 +72,10 @@ If a mount is missing:
 [dev-init] Make sure both `-v` flags are present (forks/hermes-agent and forks/hermes-webui)
 ```
 
+## Health endpoints in dev
+
+`/health` (shallow, process-up) is served, but `/readyz` (the deep dependency snapshot — memory, vector store, etc.) returns **404** under `FITB_DEV=1`: the editable dev web UI does not register the Fox overlay `/readyz` module (tracked in [#1117](https://github.com/fox-in-the-box-ai/fox-in-the-box/issues/1117)). The CI dev-container boot smoke (`.github/workflows/dev-container-smoke.yml`) therefore validates memory health from the entrypoint memory-preflight boot log, not from `/readyz`.
+
 ## Prod vs Dev image differences
 
 | Aspect           | `fox-in-the-box:dev`        | `fox-in-the-box:<version>` (production) |
