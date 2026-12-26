@@ -9,7 +9,7 @@ DATA_VERSION_FILE="/data/version.txt"
 APP_VERSION_FILE="/app/version.txt"
 APPS_DIR="/data/apps"
 FITB_VERSION=$(cat "$APP_VERSION_FILE" 2>/dev/null || echo "v0.1.0")
-FITB_DEV=${FITB_DEV:-0}  # 1 = bind mounts at /root/.hermes/* (see dev-init.sh)
+FITB_DEV=${FITB_DEV:-0}  # 1 = bind mounts at /opt/fox-dev/* (see dev-init.sh)
 
 # ── 1. First-run detection ─────────────────────────────────────────────────────
 if [ ! -f "$ONBOARDING_FLAG" ]; then
@@ -62,7 +62,7 @@ fi
 # ── 2. Hermes app trees under /data/apps (supervisord paths) ───────────────────
 # Production: repos are baked into the image at /app/hermes-* ; entrypoint places
 # symlinks at /data/apps/hermes-* so the /data volume stays user state only.
-# Dev (FITB_DEV=1): symlinks point at bind mounts under /root/.hermes/
+# Dev (FITB_DEV=1): symlinks point at bind mounts under /opt/fox-dev/
 _link_hermes_app() {
     local name="$1"
     local src="$2"
@@ -82,14 +82,22 @@ _link_hermes_app() {
 }
 
 if [ "$FITB_DEV" = "1" ]; then
-    echo "[entrypoint] Dev mode — Hermes repos from bind mounts (/root/.hermes/)"
+    echo "[entrypoint] Dev mode — Hermes repos from bind mounts (/opt/fox-dev/)"
+    # Ensure the dev-mount parent is world-traversable so the foxinthebox runtime
+    # user (uid 999) can reach the bind-mounted trees. The mounts live OUT of
+    # /root (0700, root-only) per #1068 — mirrors install-core.sh relocating the
+    # uv-managed interpreter out of /root for the same reason. Docker auto-creates
+    # the mount targets as root; this guarantees the parent's 0755 bits before
+    # dev-init.sh probes readability as foxinthebox.
+    mkdir -p /opt/fox-dev
+    chmod 0755 /opt/fox-dev
     if [ -x "/app/scripts/dev-init.sh" ]; then
         /app/scripts/dev-init.sh
     else
         echo "[entrypoint] WARNING: /app/scripts/dev-init.sh not found"
     fi
-    _link_hermes_app hermes-agent "/root/.hermes/hermes-agent"
-    _link_hermes_app hermes-webui "/root/.hermes/hermes-webui"
+    _link_hermes_app hermes-agent "/opt/fox-dev/hermes-agent"
+    _link_hermes_app hermes-webui "/opt/fox-dev/hermes-webui"
     echo "[entrypoint] Installing Hermes packages from bind mounts (editable) ..."
     # Install the editable packages INTO the runtime venv, not the base
     # python 3.14 that a bare `pip` resolves to (/usr/local/bin/pip): the
