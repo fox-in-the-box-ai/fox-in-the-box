@@ -20,7 +20,6 @@ const OVERLAY_ASSETS = [
   '/extensions/fox-in-the-box.css',
   // JS — proves script serving works
   '/extensions/fox-overlay.js',
-  '/extensions/chat-model-preselect.js',
 ];
 
 test.describe('Phase 1 — static-overlay assets', () => {
@@ -55,6 +54,25 @@ test.describe('Phase 1 — static-overlay retired assets (#304)', () => {
       res.status(),
       '/extensions/model-picker-filter.js must 404 — it was retired in the v0.52.763 ' +
         're-anchor (#304). A 200 means the asset or its injection crept back.',
+    ).toBe(404);
+  });
+});
+
+// #1014: chat-model-preselect.js was RETIRED — upstream v0.52.763 now owns the
+// fresh-boot model preselect natively (boot.js passes preferProfileDefaultOnFreshBoot,
+// and _ensureModelOptionInDropdown injects the default even when it matches no
+// group), so the 96-line overlay is redundant. Pin the retirement: the asset
+// must now 404, not 200.
+test.describe('Phase 1 — static-overlay retired assets (#1014)', () => {
+  test('/extensions/chat-model-preselect.js is no longer served (retired in #1014)', async ({
+    baseURL,
+  }) => {
+    const api = await request.newContext({ baseURL });
+    const res = await api.get('/extensions/chat-model-preselect.js');
+    expect(
+      res.status(),
+      '/extensions/chat-model-preselect.js must 404 — it was retired in #1014 (upstream ' +
+        'now preselects the model on fresh boot). A 200 means the asset or its injection crept back.',
     ).toBe(404);
   });
 });

@@ -622,7 +622,7 @@ _write_supervisord_conf() {
     # lockstep with the Dockerfile's HERMES_WEBUI_EXTENSION_SCRIPT_URLS ENV and the
     # shipped webui_static/*.js set — the tests/container drift assertion enforces
     # that all three agree.
-    local _fox_ext_scripts="/extensions/onboarding-preview.js,/extensions/fox-overlay.js,/extensions/hostname-prompt.js,/extensions/fallback-polish.js,/extensions/stream-error-retry.js,/extensions/chat-model-preselect.js,/extensions/approval-explain.js,/extensions/custom-providers.js"
+    local _fox_ext_scripts="/extensions/onboarding-preview.js,/extensions/fox-overlay.js,/extensions/hostname-prompt.js,/extensions/fallback-polish.js,/extensions/stream-error-retry.js,/extensions/approval-explain.js,/extensions/custom-providers.js"
 
     cat > "$conf_path" << SUPERVISORD_EOF
 [supervisord]
