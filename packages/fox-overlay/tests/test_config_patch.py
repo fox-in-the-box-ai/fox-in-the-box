@@ -326,6 +326,55 @@ def test_signature_drift_in_save_settings_fails_fast(tmp_path, monkeypatch):
             del sys.modules[name]
 
 
+# ── #1034 fail-loud: a Fox key that never reaches the save_settings gate ──
+
+def test_apply_raises_when_fox_key_dropped_from_allowlist(tmp_path, monkeypatch):
+    """#1034 shipped a silent 9-key drop in v0.7.73: the overlay added Fox keys to
+    _SETTINGS_DEFAULTS but they never reached _SETTINGS_ALLOWED_KEYS, so every
+    Fox-key write was dropped. The post-additions invariant must now FAIL LOUD when
+    that happens again.
+
+    Model it faithfully: _SETTINGS_ALLOWED_KEYS.update() silently drops one Fox key
+    (as a future upstream gate would), so apply() runs its module-additions block
+    yet the key still doesn't land — and the guard must raise AssertionError naming
+    it. The dropped key is read from the overlay's own _FOX_DEFAULTS so the test
+    moves with upstream."""
+    import fox_overlay.webui_patches.config as patch_mod
+    dropped = sorted(patch_mod._FOX_DEFAULTS)[0]
+
+    drop_set_src = (
+        "class _FoxDropSet(set):\n"
+        "    # #1034: a gate that swallows one Fox key on update().\n"
+        f"    _drop = {dropped!r}\n"
+        "    def update(self, *others):\n"
+        "        for other in others:\n"
+        "            super().update(k for k in other if k != self._drop)\n"
+        "\n"
+        "_SETTINGS_ALLOWED_KEYS = _FoxDropSet(set(_SETTINGS_DEFAULTS.keys()) - {\n"
+        '    "password_hash",\n'
+        "})"
+    )
+    drifted = _UPSTREAM_CONFIG_SOURCE.replace(
+        "_SETTINGS_ALLOWED_KEYS = set(_SETTINGS_DEFAULTS.keys()) - {\n"
+        '    "password_hash",\n'
+        "}",
+        drop_set_src,
+    )
+    assert drifted != _UPSTREAM_CONFIG_SOURCE, "allow-list definition not found in stub"
+
+    _install_stub(tmp_path, drifted, monkeypatch)
+    importlib.reload(patch_mod)
+    with pytest.raises(AssertionError) as excinfo:
+        patch_mod.apply()
+    message = str(excinfo.value)
+    assert dropped in message, f"raise must name the dropped key {dropped!r}"
+    assert "_SETTINGS_ALLOWED_KEYS" in message
+    importlib.reload(patch_mod)
+    for name in list(sys.modules):
+        if name == "api" or name.startswith("api."):
+            del sys.modules[name]
+
+
 # ── v0.7.4 #303: get_available_models wrap (local Ollama splice) ─────────
 
 def _stub_ollama_get_models(monkeypatch, running, models):

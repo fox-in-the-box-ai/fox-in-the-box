@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import sys
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -183,3 +184,96 @@ def test_normalize_ignores_other_providers():
     _normalize_bedrock_provider(entry)
     assert entry["is_oauth"] is True
     assert entry["key_source"] == "oauth"
+
+
+def test_normalize_bedrock_no_key_oauth_becomes_none():
+    """No-key Bedrock whose only source was OAuth must not read as 'OAuth'; the
+    key_source collapses to 'none'. Existing tests cover has_key=True→config_yaml
+    and the ignore-other-providers path; this elif branch was uncovered."""
+    from fox_overlay.webui_patches.providers import _normalize_bedrock_provider
+
+    entry = {
+        "id": "bedrock",
+        "has_key": False,
+        "key_source": "oauth",
+    }
+    _normalize_bedrock_provider(entry)
+    assert entry["key_source"] == "none"
+
+
+# ── _wrap_get_providers closure (the get_providers wrapper) ──────────────────
+
+
+def _fake_providers_module(result):
+    """A minimal ``api.providers`` stand-in whose ``get_providers()`` returns
+    ``result`` (or raises it, when ``result`` is an exception). Its signature is
+    ``() -> 'dict[str, Any]'`` so ``_wrap_get_providers``' signature self-check
+    passes exactly as it would against real upstream."""
+    module = ModuleType("api.providers")
+
+    def get_providers() -> dict[str, Any]:
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+    module.get_providers = get_providers
+    return module
+
+
+def test_wrap_get_providers_normalizes_bedrock_only():
+    """The installed wrapper normalizes the Bedrock entry (via
+    _normalize_bedrock_provider) and leaves every other provider untouched."""
+    from fox_overlay.webui_patches.providers import _wrap_get_providers
+
+    bedrock = {
+        "id": "bedrock",
+        "has_key": True,
+        "is_oauth": True,
+        "key_source": "oauth",
+    }
+    anthropic = {
+        "id": "anthropic",
+        "has_key": True,
+        "is_oauth": True,
+        "key_source": "oauth",
+    }
+    module = _fake_providers_module({"providers": [bedrock, anthropic]})
+
+    _wrap_get_providers(module)
+    result = module.get_providers()
+
+    by_id = {p["id"]: p for p in result["providers"]}
+    assert by_id["bedrock"]["is_oauth"] is False
+    assert by_id["bedrock"]["key_source"] == "config_yaml"
+    # Anthropic is returned exactly as upstream produced it.
+    assert by_id["anthropic"]["is_oauth"] is True
+    assert by_id["anthropic"]["key_source"] == "oauth"
+
+
+def test_wrap_get_providers_passes_through_non_dict():
+    """Non-dict upstream result → the isinstance guard skips normalization and the
+    upstream value is returned unchanged, without raising."""
+    from fox_overlay.webui_patches.providers import _wrap_get_providers
+
+    upstream_result = ["not", "a", "dict"]
+    module = _fake_providers_module(upstream_result)
+
+    _wrap_get_providers(module)
+    assert module.get_providers() is upstream_result
+
+
+def test_wrap_get_providers_swallows_normalize_error_returns_upstream():
+    """If normalization raises, the broad-except fallback logs and returns the
+    upstream result unchanged — get_providers must never fail because of the
+    Bedrock patch."""
+    from fox_overlay.webui_patches.providers import _wrap_get_providers
+
+    class _AngryDict(dict):
+        def get(self, *args, **kwargs):
+            raise RuntimeError("boom during normalize")
+
+    upstream_result = _AngryDict()
+    module = _fake_providers_module(upstream_result)
+
+    _wrap_get_providers(module)
+    assert module.get_providers() is upstream_result
