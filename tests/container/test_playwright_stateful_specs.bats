@@ -27,7 +27,7 @@
 # (/test/, /api/setup/, /api/local-fallback/), so that write is intentionally
 # NOT classified or flagged here. Follow-up: decide whether /api/settings/*
 # writes belong in the guard's universe (and whether that spec should move to
-# the stateful lane) — tracked separately, out of scope for #1097.
+# the stateful lane) — tracked as #1115, out of scope for #1097.
 
 REPO_ROOT="$BATS_TEST_DIRNAME/../.."
 CONFIG="$REPO_ROOT/qa/playwright/playwright.config.ts"
@@ -103,15 +103,25 @@ _strip_comments() {
 # POST paths literally reached in one file, from real CALL forms only:
 #   api.post('<path>' ...)                       → direct POST
 #   postSkippingOnboarding(api, '<path>' ...)    → 2nd arg is POSTed
-# GET forms (api.get, getSkippingOnboarding) and dynamic paths (api.post(path))
-# are ignored — only a quoted literal right after the opening paren matches.
+# The path literal may be single-quoted, double-quoted, or a backtick template
+# literal — all three are matched. GET forms (api.get, getSkippingOnboarding)
+# and dynamic paths (api.post(path)) are ignored: only a quoted/backticked
+# literal immediately after the opening paren matches.
+#
+# Still unmatched by design (line-by-line scan, no current spec uses either):
+#   * MULTILINE calls — api.post(\n  "/test/reset") — the literal is on a
+#     different line from `.post(`, so the per-line regex misses it;
+#   * ABSOLUTE-URL POSTs — api.post("http://host/test/reset") — the captured
+#     value keeps the scheme/host, so it won't match the relative-path arrays
+#     or the mutating universe (baseURL is configured separately in the config).
+# Widen the matcher here if a spec ever adopts one of these forms.
 _post_paths_in_file() {
   local stripped
   stripped="$(_strip_comments "$1")"
   {
-    printf '%s\n' "$stripped" | grep -oE "\.post\([[:space:]]*['\"][^'\"]+" || true
-    printf '%s\n' "$stripped" | grep -oE "postSkippingOnboarding\([[:space:]]*api[[:space:]]*,[[:space:]]*['\"][^'\"]+" || true
-  } | sed -E "s/.*['\"]//"
+    printf '%s\n' "$stripped" | grep -oE "\.post\([[:space:]]*['\"\`][^'\"\`]+" || true
+    printf '%s\n' "$stripped" | grep -oE "postSkippingOnboarding\([[:space:]]*api[[:space:]]*,[[:space:]]*['\"\`][^'\"\`]+" || true
+  } | sed -E "s/.*['\"\`]//"
 }
 
 # `../helpers/<name>` modules imported by a spec (basename, no extension).
@@ -262,6 +272,26 @@ EOF
   run _run_guard "$root/smoke" "$cfg" 0 0
   [ "$status" -ne 0 ]
   grep -q "scratch.spec.ts" <<< "$output"
+  grep -q "/test/reset" <<< "$output"
+}
+
+@test "#1097: a non-allowlisted spec POSTing /test/reset via a backtick literal fails" {
+  local root="$BATS_TEST_TMPDIR/backtick"
+  mkdir -p "$root/smoke"
+  # Same regression as the quoted case, but the path is a template literal —
+  # the matcher must see through backticks or this spec slips into the parallel
+  # lane undetected.
+  cat > "$root/smoke/scratch-backtick.spec.ts" <<'EOF'
+import { test } from '@playwright/test';
+test('reaches a stateful endpoint via a backtick literal', async ({ request: api }) => {
+  await api.post(`/test/reset`);
+});
+EOF
+  local cfg="$root/config.ts"
+  _write_config "$cfg" # empty allowlist
+  run _run_guard "$root/smoke" "$cfg" 0 0
+  [ "$status" -ne 0 ]
+  grep -q "scratch-backtick.spec.ts" <<< "$output"
   grep -q "/test/reset" <<< "$output"
 }
 
