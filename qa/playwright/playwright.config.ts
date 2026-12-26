@@ -24,17 +24,25 @@ const IS_NIGHTLY = process.env.PLAYWRIGHT_NIGHTLY === "1";
 // /test/skip-onboarding), a seeded provider (/test/seed-provider), the persisted
 // local-fallback flag (/api/local-fallback/enable), or an injected-failure flag
 // (/test/inject-failure). On nightly (`fullyParallel: true`, `workers: 4`,
-// `retries: 0`) these raced each other on that one shared container (#1060, dup
-// #1073): one worker's /test/reset re-entered onboarding while another expected
-// the skipped/configured state. They run SERIALLY in the `smoke-stateful` project
-// (`workers: 1`) so no two touch the shared state at once; read-only specs keep
-// running fully parallel in `smoke`.
+// `retries: 0`) these raced on that one shared container (#1060, dup #1073): one
+// worker's /test/reset re-entered onboarding while another expected the skipped/
+// configured state — and note tests/helpers/onboarding.ts itself POSTs
+// /api/setup/skip, so even a "read-only" spec can flip onboarding.
+//
+// The race is closed on two axes: these specs run in the `smoke-stateful` project
+// with `workers: 1` (serial — no two mutate at once), AND the read-only `smoke`
+// project declares `dependencies: ["smoke-stateful"]` so it only starts AFTER the
+// serial lane finishes. The two lanes never overlap, so a read-only band-aid skip
+// can't land while a stateful spec is mid-assert after /test/reset. The read-only
+// lane itself contains no /test/reset, so its remaining band-aid skips only
+// converge toward "complete" and cannot re-enter onboarding.
 //
 // CONVENTION: a new spec that touches onboarding, providers, settings, model
 // selection, or any other GLOBAL instance state MUST be listed here — otherwise
-// it is silently mis-filed back into the racy parallel set. tests/helpers/
-// onboarding.ts stays as defense-in-depth for read-only specs that merely READ an
-// onboarding-gated endpoint while the one serial mutator runs.
+// it is silently mis-filed back into the parallel set. In particular, any spec
+// that calls /test/reset (the only call that RE-ENTERS onboarding) MUST be here;
+// one left in the read-only lane would reintroduce the race. tests/helpers/
+// onboarding.ts is unchanged (defense-in-depth for the convergent skips).
 const STATEFUL_SPECS = [
   "**/custom-provider-resolve.spec.ts",
   "**/model-picker.spec.ts",
@@ -69,10 +77,17 @@ export default defineConfig({
 
   projects: [
     {
-      // Read-only smoke specs — safe to run fully parallel across all workers.
+      // Read-only smoke specs — run fully parallel across all workers, but only
+      // AFTER the serial `smoke-stateful` lane completes (`dependencies`). The
+      // lanes never run concurrently, which is what stops a band-aid
+      // /api/setup/skip here (tests/helpers/onboarding.ts) from flipping
+      // onboarding while a stateful spec asserts onboarding state after
+      // /test/reset. This lane contains zero /test/reset, so its skips only
+      // converge toward "complete".
       name: "smoke",
       testDir: "./tests/smoke",
       testIgnore: STATEFUL_SPECS,
+      dependencies: ["smoke-stateful"],
       use: { ...devices["Desktop Chrome"] },
     },
     {
