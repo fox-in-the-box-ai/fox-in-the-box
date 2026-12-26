@@ -25,6 +25,7 @@ on:
     # container fails to start, so gate exactly the files that shape that boot.
     paths:
       - 'packages/integration/entrypoint.sh'
+      - 'packages/fox-overlay/agent_memory_plugins/**'
       - 'packages/integration/scripts/dev-init.sh'
       - 'packages/install-core/install-core.sh'
       - 'packages/integration/Dockerfile'
@@ -138,6 +139,7 @@ jobs:
           fi
           echo "✅ hermes-gateway and hermes-webui are RUNNING"
 
+      # mem0 gate here is the entrypoint boot log below — /readyz is not served by the editable dev webui in FITB_DEV=1 mode (#1117).
       - name: mem0 healthy — memory preflight ran (validates #1094)
         # The regression #1094 fixes: in the bind-mounted dev agent tree
         # `import plugins.memory.mem0_oss` fails because the overlay memory
@@ -168,29 +170,6 @@ jobs:
           fi
           echo "✅ memory preflight ran — plugin imported in the dev agent tree"
           grep -E 'memory: (READY|OFF|ERROR)' <<< "$LOGS"
-
-      - name: /readyz — deep memory check is healthy
-        # /health is shallow (process-up); /readyz is the deep dependency
-        # snapshot. Its `checks.memory.ok` is false ONLY for a severity=error
-        # state — "ready" and "off" both read ok:true (readyz.py::_check_memory),
-        # so a keyless CI boot (memory off) passes without flaking. This is the
-        # complementary deep signal to the boot-log preflight assertion above.
-        run: |
-          set -euo pipefail
-          SNAPSHOT=""
-          for i in $(seq 1 12); do
-            SNAPSHOT=$(curl -fsS http://localhost:8787/readyz 2>/dev/null) || SNAPSHOT=""
-            if [[ -n "$SNAPSHOT" ]] && [[ "$(jq -r '.checks.memory.ok' <<< "$SNAPSHOT")" == "true" ]]; then
-              echo "✅ /readyz memory check is healthy"
-              jq '.checks.memory, .checks.vector_store' <<< "$SNAPSHOT"
-              exit 0
-            fi
-            echo "  Waiting on /readyz memory check... ($i/12)"
-            sleep 5
-          done
-          echo "::error::/readyz memory check did not report ok:true within 60s"
-          echo "Last snapshot: ${SNAPSHOT:-<none>}"
-          exit 1
 
       - name: Diagnostics (on failure)
         if: failure()
