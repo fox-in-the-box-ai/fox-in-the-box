@@ -11,3 +11,10 @@ __pycache__/
 .coverage
 coverage/
 CLAUDE.md
+
+# macOS Finder metadata
+.DS_Store
+# Transient local git worktrees (never committed)
+.claude/worktrees/
+# Root build output (the .deb packaging stage writes here; electron dist is ignored above)
+/dist/

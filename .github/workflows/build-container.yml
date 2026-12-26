@@ -471,14 +471,14 @@ jobs:
           set -euo pipefail
           for i in $(seq 1 36); do
             RESP=$(curl -fsS http://localhost:8787/health 2>/dev/null) || RESP=""
-            if [[ -n "$RESP" ]] && echo "$RESP" | grep -q '"status": "ok"'; then
+            if [[ -n "$RESP" ]] && grep -q '"status": "ok"' <<< "$RESP"; then
               ELAPSED=$(( $(date +%s) - START_EPOCH ))
               echo "startup_seconds=$ELAPSED" >> "$GITHUB_OUTPUT"
               echo "✅ /health returned 200 with healthy body on attempt $i (${ELAPSED}s)"
               echo "Body: $RESP"
               exit 0
             fi
-            if ! docker inspect test-fox --format '{{.State.Running}}' | grep -q true; then
+            if ! grep -q true <<< "$(docker inspect test-fox --format '{{.State.Running}}')"; then
               echo "::error::Container exited unexpectedly on ${{ matrix.platform.short }}"
               docker logs test-fox
               exit 1
@@ -537,7 +537,7 @@ jobs:
 
           for _ in $(seq 1 36); do
             RESP=$(curl -fsS http://localhost:8787/health 2>/dev/null) || RESP=""
-            if [[ -n "$RESP" ]] && echo "$RESP" | grep -q '"status": "ok"'; then
+            if [[ -n "$RESP" ]] && grep -q '"status": "ok"' <<< "$RESP"; then
               RETRY_ELAPSED=$(( $(date +%s) - RETRY_START ))
               echo "Retry startup time on ${ARCH}: ${RETRY_ELAPSED}s"
               if (( RETRY_ELAPSED <= STARTUP_FAIL_THRESHOLD )); then
@@ -547,7 +547,7 @@ jobs:
               echo "::error title=startup-time-${ARCH}::Startup regression on ${ARCH}: both attempts exceeded ${STARTUP_FAIL_THRESHOLD}s (first: ${STARTUP_SECONDS}s, retry: ${RETRY_ELAPSED}s)"
               exit 1
             fi
-            if ! docker inspect test-fox --format '{{.State.Running}}' | grep -q true; then
+            if ! grep -q true <<< "$(docker inspect test-fox --format '{{.State.Running}}')"; then
               echo "::error::Container exited during retry on ${ARCH}"
               docker logs test-fox
               exit 1
@@ -715,11 +715,11 @@ jobs:
           set -euo pipefail
           for i in $(seq 1 36); do
             RESP=$(curl -fsS http://localhost:8787/health 2>/dev/null) || RESP=""
-            if [[ -n "$RESP" ]] && echo "$RESP" | grep -q '"status": "ok"'; then
+            if [[ -n "$RESP" ]] && grep -q '"status": "ok"' <<< "$RESP"; then
               echo "✅ /health healthy on attempt $i"
               exit 0
             fi
-            if ! docker inspect selftest-fox --format '{{.State.Running}}' | grep -q true; then
+            if ! grep -q true <<< "$(docker inspect selftest-fox --format '{{.State.Running}}')"; then
               echo "::error::Container exited unexpectedly during image-selftest"
               docker logs selftest-fox
               exit 1
