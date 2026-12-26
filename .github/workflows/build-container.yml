@@ -68,6 +68,10 @@ jobs:
         #     exercised hermetically with stubbed sudo/docker. (The systemd unit
         #     install runs but is stubbed to a no-op and not asserted on here —
         #     the heavy .deb/systemd path is covered by test_deb_install.sh.)
+        #   * the Playwright isolation-partition guard (#1097): a smoke spec that
+        #     POSTs a state-mutating endpoint but is missing from STATEFUL_SPECS
+        #     re-opens the #1060 nightly race. Static parse, so it runs here on
+        #     every PR (no path filter) — spec-only PRs are gated too.
         # Still ungated: test_deb_install.sh — it builds a full .deb (network +
         # binary downloads) and installs it into nested ubuntu containers, which
         # is too heavy/slow for this pre-build gate and belongs with the .deb
@@ -78,7 +82,8 @@ jobs:
                tests/container/test_entrypoint_brave_key.bats \
                tests/container/test_preflight_soul.bats \
                tests/container/test_extension_script_drift.bats \
-               tests/container/test_install.bats
+               tests/container/test_install.bats \
+               tests/container/test_playwright_stateful_specs.bats
 
   # ── Build per platform, push by digest, export the digest as an artifact.
   # No tag is written at this stage — tagging happens in the merge job once
