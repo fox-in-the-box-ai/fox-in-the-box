@@ -9,6 +9,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Removed
+
+- Retired the Fox `chat-model-preselect.js` web UI overlay. Upstream now preselects a chat model on fresh load natively — applying the configured default and injecting it into the picker even when it matches no catalog group — so the overlay that originally provided this (fixing the "fresh install leaves no model selected, can't send" wart) is redundant. No change for a normally onboarded install, which always has a model to select. In the edge case of zero selectable models (no provider configured and no local Ollama), the composer's model chip now shows the upstream Ollama install/pull hint instead of the former "Model not selected" label; restoring that affordance is tracked as a follow-up (#1100). (#1014)
+
 ## [0.9.0] — 2026-12-11
 
 The Linux `.deb` returns, on a hardened release. This release restores the Linux `.deb` package and the `apt.foxinthebox.io` channel that v0.8.0 deferred — the native install path now runs on the same Python 3.14 + `uv` platform the container adopted in v0.8.0, closing the dependency-resolution gap that blocked it. Alongside it: a wave of fail-loud and supply-chain hardening, build- and test-discipline work, and developer- and install-path fixes. No configuration keys or stored data change.

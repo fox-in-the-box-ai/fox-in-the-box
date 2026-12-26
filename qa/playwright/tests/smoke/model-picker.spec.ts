@@ -114,12 +114,14 @@ test.describe('Phase 1 — #337 Ollama tile always present (v0.7.18+)', () => {
   });
 });
 
-// ── Phase 1 — #344 chat auto-preselect (LIVE on candidate) ─────────────────
-// Unskipped for #992: the #344 fix shipped in v0.7.20 (chat-model-preselect.js,
-// which uses exactly "Model not selected" for empty state — matches the regex
-// below) and the /test/skip-onboarding + /test/seed-provider hooks these tests
-// need landed in v0.7.29. The candidate image (v0.7.73) satisfies both, so the
-// chicken-and-egg that kept this parked is resolved.
+// ── Phase 1 — #344 chat auto-preselect (upstream-owned since v0.52.763) ─────
+// The #344 fresh-boot preselect is now provided by upstream natively: boot.js
+// calls populateModelDropdown({preferProfileDefaultOnFreshBoot:true}) and
+// _ensureModelOptionInDropdown injects the default even when it matches no
+// group. The Fox overlay chat-model-preselect.js that originally fixed #344 was
+// retired in #1014; these tests assert the upstream chip behavior directly, so
+// they are unaffected by the retirement. The /test/skip-onboarding +
+// /test/seed-provider hooks they need landed in v0.7.29.
 test.describe('Phase 1 — #344 chat auto-preselect', () => {
   test('with NO providers configured, picker chip shows the upstream default-model label', async ({
     page,
@@ -138,10 +140,11 @@ test.describe('Phase 1 — #344 chat auto-preselect', () => {
     await page.goto('/');
 
     // v0.52.763 upstream now writes a default-model chip (via syncModelChip)
-    // even with no provider configured, clobbering Fox's old 'Model not
+    // even with no provider configured, superseding Fox's old 'Model not
     // selected' empty-state (which targeted the now-aria-hidden #modelSelect).
-    // Deciding the fate of that empty-state UX is #1014; for now assert the NEW
-    // behavior rather than a blank-chip regression.
+    // #1014 retired that overlay and accepted the upstream chip; the residual
+    // zero-provider empty-state *label* delta is tracked as a follow-up (#1100). Assert
+    // the upstream behavior rather than a blank-chip regression.
     //
     // Assert ONLY on the observable chip DOM — no dependency on a window.*
     // internal (window._defaultModel is not reliably a global at v0.52.763).
