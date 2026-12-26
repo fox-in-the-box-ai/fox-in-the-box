@@ -143,7 +143,7 @@ test.describe('Phase 1 — #344 chat auto-preselect', () => {
     // even with no provider configured, superseding Fox's old 'Model not
     // selected' empty-state (which targeted the now-aria-hidden #modelSelect).
     // #1014 retired that overlay and accepted the upstream chip; the residual
-    // zero-provider empty-state *label* delta is tracked as a follow-up. Assert
+    // zero-provider empty-state *label* delta is tracked as a follow-up (#1100). Assert
     // the upstream behavior rather than a blank-chip regression.
     //
     // Assert ONLY on the observable chip DOM — no dependency on a window.*
