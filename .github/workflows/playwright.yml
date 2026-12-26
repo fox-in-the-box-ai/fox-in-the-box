@@ -52,10 +52,12 @@ jobs:
     # concurrently; the candidate manifest only exists once its build+merge
     # finishes, so the resolve step below polls GHCR for it (there is no
     # hard cross-workflow `needs:` — the dependency is a bounded wait). The
-    # budget grew from ~5 min to accommodate that wait.
+    # poll is bounded at ~30 min to cover build-container's arm64-under-
+    # contention worst case (~21 min); timeout-minutes must stay above the
+    # poll + container start + /health + the smoke/release tests, hence 45 (#1011).
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,10 +94,24 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           SHA: ${{ github.sha }}
+          # A fork PR runs build-container.yml with a read-only GITHUB_TOKEN,
+          # so its build job cannot push the :sha-<sha> candidate and the tag
+          # never appears. Detect that up front to fail fast (#1011).
+          IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
           set -euo pipefail
           IMAGE="ghcr.io/fox-in-the-box-ai/cloud"
           if [[ "$EVENT" == "pull_request" ]]; then
+            # Fork PRs can never produce a candidate image: build-container.yml
+            # runs with a read-only GITHUB_TOKEN on a fork `pull_request`, so
+            # its build job cannot push :sha-<sha>. Fail FAST (exit 1 — NOT a
+            # silent pass; exiting 0 would re-open the #331 class) instead of
+            # burning the whole poll window. A fork PR is already blocked by
+            # build-container's own required smoke; this only drops the wait.
+            if [[ "$IS_FORK" == "true" ]]; then
+              echo "::error::Fork PR — build-container.yml holds a read-only GITHUB_TOKEN on fork pull_request runs and cannot push the :sha-${SHA} candidate, so it will never appear. Failing fast rather than polling ~30 min. A maintainer must run e2e from a same-repo branch."
+              exit 1
+            fi
             # The candidate image build-container.yml built for THIS PR
             # (#331/#991). NEVER :stable — that is the pre-merge webui the
             # PR is replacing, so smoking it validates new overlays against
@@ -106,20 +122,20 @@ jobs:
             REF="${IMAGE}:sha-${SHA}"
             echo "ref=$REF" >> "$GITHUB_OUTPUT"
             # build-container.yml runs concurrently; its merge job publishes
-            # this manifest only once both arches build (~6-12 min). Poll
-            # until it exists, then pull. If the build failed the tag never
-            # appears and this step fails loud — you cannot e2e an image that
-            # did not build, and falling back to :stable would silently
-            # re-open #331.
-            for attempt in $(seq 1 80); do
+            # this manifest only once both arches build (~6-12 min, up to ~21
+            # for arm64 under runner contention). Poll until it exists, then
+            # pull. If the build failed the tag never appears and this step
+            # fails loud — you cannot e2e an image that did not build, and
+            # falling back to :stable would silently re-open #331.
+            for attempt in $(seq 1 120); do
               if docker pull "$REF" >/dev/null 2>&1; then
                 echo "Candidate image available after ${attempt} poll(s): $REF"
                 exit 0
               fi
-              echo "  waiting for build-container.yml to publish $REF ... (${attempt}/80)"
+              echo "  waiting for build-container.yml to publish $REF ... (${attempt}/120)"
               sleep 15
             done
-            echo "::error::Candidate image $REF never appeared within ~20 min — build-container.yml did not finish publishing this PR's build (or its build failed). Refusing to fall back to :stable (see #331)."
+            echo "::error::Candidate image $REF never appeared within ~30 min — build-container.yml did not finish publishing this PR's build (or its build failed). Refusing to fall back to :stable (see #331)."
             exit 1
           else
             # Manual workflow_dispatch has no PR candidate — smoke :stable.
