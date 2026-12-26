@@ -6,8 +6,9 @@ the fast unit lane checks the patches against the REAL pinned
 ``forks/hermes-webui/api/*.py`` — only ``validate-overlay.sh`` (which tolerates
 ImportError) and the ~3-minute container selftest do. This module closes that
 gap: as SOURCE TEXT, every ``substitute_function`` ``old`` anchor must appear
-EXACTLY ONCE in the module it targets, and every ``_EXPECTED_*_SIG`` constant
-must match the real ``def`` upstream ships.
+EXACTLY ONCE in the TARGET FUNCTION it patches (scoped like production's
+``inspect.getsource(getattr(module, function_name)).count(old)``), and every
+``_EXPECTED_*_SIG`` constant must match the real ``def`` upstream ships.
 
 **This is a tripwire, not a bug detector.** When a legitimate Option-B upstream
 bump changes an anchor region or a function signature, this test is EXPECTED to
@@ -79,22 +80,35 @@ def _patch_module(name: str):
     return importlib.import_module(f"fox_overlay.webui_patches.{name}")
 
 
-def _extract_anchors(patch_name: str) -> list[str]:
-    """Return every ``old`` substitution anchor the patch's ``apply()`` passes to
-    ``substitute_function`` — read from the patch's OWN source so the test can never
-    drift from the anchors the overlay actually installs."""
+def _extract_anchor_specs(patch_name: str) -> list[tuple[str, str]]:
+    """Return every ``(function_name, old)`` substitution spec the patch's ``apply()``
+    passes to ``substitute_function`` — read from the patch's OWN source so the test can
+    never drift from the anchors the overlay actually installs. Pairing each anchor with
+    its call's ``function_name`` lets the drift check scope the count to that target
+    function, exactly as production's ``substitute_function`` does.
+
+    A call missing either the ``function_name`` or ``substitutions`` keyword yields no
+    specs for that call — there is no invented fallback."""
     tree = ast.parse(inspect.getsource(_patch_module(patch_name)))
-    anchors: list[str] = []
+    specs: list[tuple[str, str]] = []
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.Call)
             and getattr(node.func, "id", None) == "substitute_function"
         ):
+            function_name = None
+            anchors: list[str] = []
             for kw in node.keywords:
-                if kw.arg == "substitutions":
+                if kw.arg == "function_name":
+                    function_name = ast.literal_eval(kw.value)
+                elif kw.arg == "substitutions":
                     for pair in kw.value.elts:
                         anchors.append(ast.literal_eval(pair.elts[0]))
-    return anchors
+            if function_name is None:
+                continue
+            for anchor in anchors:
+                specs.append((function_name, anchor))
+    return specs
 
 
 def _read_upstream(upstream_filename: str) -> str:
@@ -107,6 +121,32 @@ def _read_upstream(upstream_filename: str) -> str:
             f"`git submodule update --init forks/hermes-webui`.)"
         )
     return path.read_text()
+
+
+def _target_function_source(file_source: str, fn: str) -> str:
+    """Return the source of the module-level `def fn` as production resolves it:
+    getattr(module, fn) binds to the LAST top-level def of that name, and
+    inspect.getsource returns that def's COMPLETE source lines — each WITH its
+    trailing newline. Shadow that exactly so the anchor count is scoped like
+    _substitute.substitute_function.
+
+    We slice full physical lines (``lineno``..``end_lineno``, both 1-based and
+    inclusive) rather than ``ast.get_source_segment``: the latter drops the final
+    line's trailing newline, which would miscount an anchor that ends at the
+    function's last line (e.g. config._refresh_config_cache's cache-evict anchor)
+    as 0 — a false DRIFT that production's inspect.getsource would never report."""
+    tree = ast.parse(file_source)
+    target = None
+    for node in tree.body:  # module-level only, in order
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == fn
+        ):
+            target = node
+    if target is None:
+        raise AssertionError(f"no module-level `def {fn}` found in upstream source")
+    lines = file_source.splitlines(keepends=True)
+    return "".join(lines[target.lineno - 1 : target.end_lineno])
 
 
 def _extract_def_header(source: str, fn: str) -> str:
@@ -151,8 +191,10 @@ def _reconstruct_signature(source: str, fn: str) -> str:
 def _anchor_cases() -> list:
     cases = []
     for name, (upstream, _sigs) in _MODULES.items():
-        for idx, anchor in enumerate(_extract_anchors(name)):
-            cases.append(pytest.param(name, upstream, anchor, id=f"{name}-anchor{idx}"))
+        for idx, (fn, anchor) in enumerate(_extract_anchor_specs(name)):
+            cases.append(
+                pytest.param(name, upstream, fn, anchor, id=f"{name}-{fn}-anchor{idx}")
+            )
     return cases
 
 
@@ -176,14 +218,16 @@ def test_tripwire_is_armed():
     )
 
 
-@pytest.mark.parametrize("name, upstream, anchor", _anchor_cases())
-def test_substitution_anchor_present_exactly_once(name, upstream, anchor):
+@pytest.mark.parametrize("name, upstream, fn, anchor", _anchor_cases())
+def test_substitution_anchor_present_exactly_once(name, upstream, fn, anchor):
     source = _read_upstream(upstream)
-    count = source.count(anchor)
+    fn_source = _target_function_source(source, fn)
+    count = fn_source.count(anchor)
     assert count == 1, (
-        f"[DRIFT] {name} patch anchor must appear EXACTLY ONCE in "
-        f"forks/hermes-webui/api/{upstream} (found {count}). If an Option-B "
-        f"upstream bump moved this region, refresh the anchor in "
+        f"[DRIFT] {name} patch anchor must appear EXACTLY ONCE in `def {fn}` of "
+        f"forks/hermes-webui/api/{upstream} (found {count}) — shadowing the "
+        f"per-function invariant substitute_function enforces at boot. If an "
+        f"Option-B upstream bump moved this region, refresh the anchor in "
         f"fox_overlay/webui_patches/{name}.py alongside the pin bump.\n"
         f"  anchor: {anchor!r}"
     )
