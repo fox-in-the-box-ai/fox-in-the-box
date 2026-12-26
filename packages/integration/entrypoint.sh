@@ -133,6 +133,47 @@ if [ "$FITB_DEV" = "1" ]; then
     else
         echo "[entrypoint] WARNING: hermes-webui has no pyproject.toml, setup.py, or requirements.txt — skipping install."
     fi
+
+    # Mirror the baked overlay memory plugins into the dev agent tree (#1094).
+    # install-core.sh::_install_memory_plugins() copies
+    # packages/fox-overlay/agent_memory_plugins/*/ into the agent tree's
+    # plugins/memory/ at IMAGE-BUILD time. The bind-mounted dev agent checkout
+    # (/opt/fox-dev/hermes-agent) never received that build-time copy, so
+    # `import plugins.memory.mem0_oss` fails and mem0 memory degrades. Replay
+    # the same copy here, from the baked overlay at /app/fox-overlay, so the dev
+    # tree matches a production image. plugins/memory/ is a regular package with
+    # a single __path__, so a PYTHONPATH merge cannot substitute for the copy.
+    # Runs as root (PID 1, pre-exec), ordering before mem0-migrate + gateway.
+    if [ "${FITB_DISABLE_AGENT_OVERLAY:-0}" = "1" ]; then
+        echo "[entrypoint] skipping dev memory-plugin overlay (agent overlay disabled)"
+    else
+        _mem_plugin_src="/app/fox-overlay/agent_memory_plugins"
+        _mem_plugin_target="/opt/fox-dev/hermes-agent/plugins/memory"
+        # Fail loud (§19.4 invariant 3): with the agent overlay enabled the baked
+        # overlay plugins MUST exist in the image — a missing source is a broken
+        # build, not a reason to silently ship a dev tree without mem0. A missing
+        # target means the bind-mounted agent checkout dropped plugins/memory/.
+        if [ ! -d "$_mem_plugin_src" ]; then
+            echo "[entrypoint] ERROR: overlay memory plugins missing at $_mem_plugin_src — agent overlay enabled but image build is broken." >&2
+            exit 1
+        fi
+        if [ ! -d "$_mem_plugin_target" ]; then
+            echo "[entrypoint] ERROR: $_mem_plugin_target missing — bind-mounted hermes-agent has no plugins/memory/ (upstream layout changed?)." >&2
+            exit 1
+        fi
+        for _plugin_src in "$_mem_plugin_src"/*/; do
+            [ -d "$_plugin_src" ] || continue
+            _plugin_name=$(basename "$_plugin_src")
+            echo "[entrypoint] Installing dev memory plugin: $_plugin_name -> $_mem_plugin_target/"
+            # cp -R (faithful to install-core); re-running overwrites the baked,
+            # immutable plugin content cleanly on every container restart.
+            cp -R "$_plugin_src" "$_mem_plugin_target/"
+            # The cp ran as root, but the gateway reads this as foxinthebox
+            # (uid 999) — chown the copy so it is readable (mirrors Dockerfile's
+            # chown -R foxinthebox:foxinthebox of the baked agent tree).
+            chown -R foxinthebox:foxinthebox "$_mem_plugin_target/$_plugin_name"
+        done
+    fi
 else
     echo "[entrypoint] Hermes apps from container image (symlinks under $APPS_DIR)"
     if [ ! -d "/app/hermes-agent" ] || [ ! -d "/app/hermes-webui" ]; then
