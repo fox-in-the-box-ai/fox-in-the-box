@@ -67,6 +67,11 @@ test.describe('Phase 1 — static-overlay retired assets (#1014)', () => {
   test('/extensions/chat-model-preselect.js is no longer served (retired in #1014)', async ({
     baseURL,
   }) => {
+    // Channel-scope (#1109): unlike #304 (which shipped inside the webui
+    // that :stable tracks), #1014 was a main-only overlay removal. :stable
+    // lags under Option-B versioning and still serves this asset, so the
+    // pin can only hold on the candidate image until a :stable rebuild.
+    test.skip(process.env.FITB_IMAGE_CHANNEL === 'stable', 'chat-model-preselect.js was retired by a main-only overlay change (#1014) that :stable has not rebuilt to carry yet; assert on the candidate image only until a :stable rebuild ships #1014.');
     const api = await request.newContext({ baseURL });
     const res = await api.get('/extensions/chat-model-preselect.js');
     expect(
