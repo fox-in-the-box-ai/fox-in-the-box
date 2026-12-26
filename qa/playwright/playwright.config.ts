@@ -19,6 +19,32 @@ import { defineConfig, devices } from "@playwright/test";
 const IS_CI = !!process.env.CI;
 const IS_NIGHTLY = process.env.PLAYWRIGHT_NIGHTLY === "1";
 
+// Smoke specs that mutate GLOBAL shared state on the single Fox instance — the
+// onboarding flag (/test/reset, /api/setup/{openrouter,skip,complete},
+// /test/skip-onboarding), a seeded provider (/test/seed-provider), the persisted
+// local-fallback flag (/api/local-fallback/enable), or an injected-failure flag
+// (/test/inject-failure). On nightly (`fullyParallel: true`, `workers: 4`,
+// `retries: 0`) these raced each other on that one shared container (#1060, dup
+// #1073): one worker's /test/reset re-entered onboarding while another expected
+// the skipped/configured state. They run SERIALLY in the `smoke-stateful` project
+// (`workers: 1`) so no two touch the shared state at once; read-only specs keep
+// running fully parallel in `smoke`.
+//
+// CONVENTION: a new spec that touches onboarding, providers, settings, model
+// selection, or any other GLOBAL instance state MUST be listed here — otherwise
+// it is silently mis-filed back into the racy parallel set. tests/helpers/
+// onboarding.ts stays as defense-in-depth for read-only specs that merely READ an
+// onboarding-gated endpoint while the one serial mutator runs.
+const STATEFUL_SPECS = [
+  "**/custom-provider-resolve.spec.ts",
+  "**/model-picker.spec.ts",
+  "**/onboarding-api.spec.ts",
+  "**/test-hooks-safety.spec.ts",
+  "**/wizard-local-fallback.spec.ts",
+  "**/wizard-openrouter-flow.spec.ts",
+  "**/wizard-renders.spec.ts",
+];
+
 export default defineConfig({
   testDir: "./tests",
   // Run tests in parallel within and across files.
@@ -43,8 +69,22 @@ export default defineConfig({
 
   projects: [
     {
+      // Read-only smoke specs — safe to run fully parallel across all workers.
       name: "smoke",
       testDir: "./tests/smoke",
+      testIgnore: STATEFUL_SPECS,
+      use: { ...devices["Desktop Chrome"] },
+    },
+    {
+      // State-mutating smoke specs — pinned to ONE worker so they never race
+      // each other on the single shared Fox instance (#1060). This is a
+      // per-project worker cap (Playwright `testProject.workers`), NOT a global
+      // one: the `smoke` project above still uses all `workers`, so read-only
+      // parallelism — and the nightly flake signal — is preserved.
+      name: "smoke-stateful",
+      testDir: "./tests/smoke",
+      testMatch: STATEFUL_SPECS,
+      workers: 1,
       use: { ...devices["Desktop Chrome"] },
     },
     // Release-only project — exists ONLY under FITB_RELEASE_E2E so that bare
