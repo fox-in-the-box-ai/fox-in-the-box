@@ -108,9 +108,17 @@ def _apply_record_run_outcome_wrap() -> None:
 
     _orig = _u_jobs._record_run_outcome
 
-    def _record_run_outcome(job, success, error, delivery_error, status, now):
+    def _record_run_outcome(
+        job, success, error, delivery_error, status, now, *, silent=False
+    ):
         # Upstream first: stamps last_status/last_error/failure_streak/claims.
-        _orig(job, success, error, delivery_error, status, now)
+        # hermes-agent v1.1.1 (#1040) added a keyword-only ``silent`` that the
+        # core ``mark_job_run`` path forwards on EVERY completion
+        # (``_record_run_outcome(..., silent=silent)``). Accept and forward it so
+        # the wrap stays call-compatible; a 6-arg wrapper TypeErrors on every
+        # cron run. ``silent`` is orthogonal to success, so Fox's failure-history
+        # logic below (keyed on ``success``) is unaffected.
+        _orig(job, success, error, delivery_error, status, now, silent=silent)
         if success:
             # Mirror the native failure_streak reset (set to 0 above) so the
             # rolling history and the streak counter never disagree.

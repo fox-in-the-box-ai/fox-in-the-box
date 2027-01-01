@@ -190,6 +190,26 @@ def test_record_run_outcome_history_and_redaction():
     assert job["failure_streak"] == 0
 
 
+def test_record_run_outcome_forwards_silent_kwarg():
+    """#1040: hermes-agent v1.1.1 added a keyword-only ``silent`` to
+    ``_record_run_outcome`` that the core ``mark_job_run`` path forwards on
+    EVERY completion (``_record_run_outcome(..., silent=silent)``). The wrap
+    must accept AND forward it — a 6-arg wrapper raises ``TypeError`` on every
+    cron run. This is a LATENT break: the wrap applies clean at boot (no
+    signature check), so the crash only strikes when a job actually runs.
+    """
+    job = {"id": "s", "failure_streak": 0}
+    # Must not raise TypeError on the keyword-only param (the break this guards).
+    jobs._record_run_outcome(job, False, "boom", None, None, "n0", silent=True)
+    assert job["failure_streak"] == 1  # upstream body ran (call forwarded)
+    assert job.get("last_run_silent") is True  # silent actually reached upstream
+    assert len(job["fox_failure_history"]) == 1  # Fox history still accrues
+    # silent is orthogonal to success: a silent success still clears history.
+    jobs._record_run_outcome(job, True, None, None, None, "ok", silent=True)
+    assert job["fox_failure_history"] == []
+    assert job["failure_streak"] == 0
+
+
 def test_format_job_surfaces_fields_only_on_failure():
     """Healthy jobs stay clean; failing jobs surface failure_history +
     consecutive_failures. Upstream's redacted last_error is not overwritten."""
