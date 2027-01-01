@@ -190,6 +190,26 @@ def test_record_run_outcome_history_and_redaction():
     assert job["failure_streak"] == 0
 
 
+def test_record_run_outcome_forwards_silent_kwarg():
+    """#1040: hermes-agent v1.1.1 added a keyword-only ``silent`` to
+    ``_record_run_outcome`` that the core ``mark_job_run`` path forwards on
+    EVERY completion (``_record_run_outcome(..., silent=silent)``). The wrap
+    must accept AND forward it — a 6-arg wrapper raises ``TypeError`` on every
+    cron run. This is a LATENT break: the wrap applies clean at boot (no
+    signature check), so the crash only strikes when a job actually runs.
+    """
+    job = {"id": "s", "failure_streak": 0}
+    # Must not raise TypeError on the keyword-only param (the break this guards).
+    jobs._record_run_outcome(job, False, "boom", None, None, "n0", silent=True)
+    assert job["failure_streak"] == 1  # upstream body ran (call forwarded)
+    assert job.get("last_run_silent") is True  # silent actually reached upstream
+    assert len(job["fox_failure_history"]) == 1  # Fox history still accrues
+    # silent is orthogonal to success: a silent success still clears history.
+    jobs._record_run_outcome(job, True, None, None, None, "ok", silent=True)
+    assert job["fox_failure_history"] == []
+    assert job["failure_streak"] == 0
+
+
 def test_format_job_surfaces_fields_only_on_failure():
     """Healthy jobs stay clean; failing jobs surface failure_history +
     consecutive_failures. Upstream's redacted last_error is not overwritten."""
@@ -284,6 +304,44 @@ def test_auxiliary_default_fills_route_when_task_pins_none():
     assert cfg.get("provider") == "vendorA"
     assert cfg.get("model") == "m-a"
     assert cfg.get("timeout") == 99
+
+
+def test_resolve_task_provider_model_layers_auxiliary_default_model():
+    """#242 / #1040 item C: when a task has provider=auto/unset and an explicit
+    model that comes ONLY from ``auxiliary.default.model`` (no base_url/api_key),
+    the ``_resolve_task_provider_model`` splice must resolve the provider
+    EXPLICITLY (via ``_read_main_provider``) so the default model hint wins —
+    rather than returning bare ``"auto"``, which ``_resolve_auto`` ignores,
+    always falling back to the main model.
+
+    At v1.1.1 upstream added several pre-anchor return branches to this
+    function; they are all gated on base_url/api_key, so this model-only case
+    still reaches Fox's branch. This test fails if a future upstream refactor
+    ever intercepts the case before the Fox splice (the exact silent semantic
+    drift the spike flagged as the item-C risk).
+    """
+    resolve = auxiliary_client._resolve_task_provider_model
+    # The splice is recompiled with a SNAPSHOT of the module globals
+    # (_substitute.py: ``exec(code, dict(module.__dict__))``), so patch the name
+    # on the recompiled function's own ``__globals__`` — that is the dict it
+    # actually resolves ``_read_main_provider`` against. ``_read_main_provider``
+    # is a functools.partial over config and returns "" with no config on disk.
+    sentinel = object()
+    orig = resolve.__globals__.get("_read_main_provider", sentinel)
+    resolve.__globals__["_read_main_provider"] = lambda: "anthropic"
+    try:
+        model_id = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+        aux = {"default": {"model": model_id}}  # no provider/base_url/api_key
+        with auxiliary_task_config.session_auxiliary_scope(aux):
+            provider, model, base_url, api_key, _mode = resolve(task="titles")
+    finally:
+        if orig is sentinel:
+            del resolve.__globals__["_read_main_provider"]
+        else:
+            resolve.__globals__["_read_main_provider"] = orig
+    assert model == model_id  # auxiliary.default.model layered in and survived
+    assert provider == "anthropic"  # splice resolved explicitly, NOT bare "auto"
+    assert base_url is None and api_key is None
 
 
 def test_register_is_idempotent():
