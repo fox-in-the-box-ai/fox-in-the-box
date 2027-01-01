@@ -45,6 +45,7 @@ const IS_NIGHTLY = process.env.PLAYWRIGHT_NIGHTLY === "1";
 // onboarding.ts is unchanged (defense-in-depth for the convergent skips).
 const STATEFUL_SPECS = [
   "**/custom-provider-resolve.spec.ts",
+  "**/hostname-overlay.spec.ts",
   "**/model-picker.spec.ts",
   "**/onboarding-api.spec.ts",
   "**/test-hooks-safety.spec.ts",

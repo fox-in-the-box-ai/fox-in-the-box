@@ -21,13 +21,16 @@
 # Static parse only (grep/awk, no Docker, no Playwright), a sibling of
 # tests/container/test_playwright_container_contract.bats (#1023).
 #
-# KNOWN DEFERRED GAP: hostname-overlay.spec.ts POSTs
-# /api/settings/hostname/dismiss-prompt (a persisted write) via the onboarding
-# helper. /api/settings/* is OUTSIDE this guard's mutating universe
-# (/test/, /api/setup/, /api/local-fallback/), so that write is intentionally
-# NOT classified or flagged here. Follow-up: decide whether /api/settings/*
-# writes belong in the guard's universe (and whether that spec should move to
-# the stateful lane) — tracked as #1115, out of scope for #1097.
+# RESOLVED (#1115): hostname-overlay.spec.ts POSTs
+# /api/settings/hostname/dismiss-prompt via the onboarding helper — a persisted
+# save_settings({"hostname_prompted": True}) write to the SHARED settings store.
+# That write is now classified FORCE_STATEFUL below, and hostname-overlay.spec.ts
+# is listed in STATEFUL_SPECS, so it runs in the serial lane. The guard's
+# mutating universe (/test/, /api/setup/, /api/local-fallback/) is deliberately
+# NOT widened to /api/settings/* wholesale: only this specific dismiss-prompt
+# write sub-path is classified. The bare GET /api/settings/hostname (read-only,
+# used by contract-endpoints-sweep.spec.ts) remains intentionally outside the
+# universe.
 
 REPO_ROOT="$BATS_TEST_DIRNAME/../.."
 CONFIG="$REPO_ROOT/qa/playwright/playwright.config.ts"
@@ -44,6 +47,7 @@ FORCE_STATEFUL=(
   /test/inject-failure
   /api/setup/openrouter
   /api/local-fallback/enable
+  /api/settings/hostname/dismiss-prompt
 )
 
 # Deliberately-permitted convergent writes: these only move onboarding TOWARD
@@ -232,11 +236,11 @@ _write_config() {
   echo "$output" # surfaces SCANNED/STATEFUL and any FAIL line on failure
   [ "$status" -eq 0 ]
 
-  # The four read-only specs that import helpers/onboarding.ts must NOT be
-  # flagged: the helper POSTs only /api/setup/skip (CONVERGENT_SAFE), and
-  # hostname-overlay's own /api/settings/... write is outside the mutating
-  # universe (deferred gap, see header). A regression would print a FAIL naming
-  # one of them.
+  # These specs that import helpers/onboarding.ts must NOT be flagged: the helper
+  # POSTs only /api/setup/skip (CONVERGENT_SAFE), and hostname-overlay's own
+  # /api/settings/hostname/dismiss-prompt write — now FORCE_STATEFUL (#1115) — is
+  # covered by its listing in STATEFUL_SPECS. A regression would print a FAIL
+  # naming one of them.
   local ro
   for ro in contract-skillset contract-endpoints-sweep hostname-overlay provider-settings; do
     ! grep -q "FAIL.*$ro.spec.ts" <<< "$output"
