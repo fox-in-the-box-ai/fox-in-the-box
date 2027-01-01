@@ -72,9 +72,11 @@ If a mount is missing:
 [dev-init] Make sure both `-v` flags are present (forks/hermes-agent and forks/hermes-webui)
 ```
 
-## Health endpoints in dev
+## The Fox web UI overlay is absent in dev
 
-`/health` (shallow, process-up) is served, but `/readyz` (the deep dependency snapshot — memory, vector store, etc.) returns **404** under `FITB_DEV=1`: the editable dev web UI does not register the Fox overlay `/readyz` module (tracked in [#1117](https://github.com/fox-in-the-box-ai/fox-in-the-box/issues/1117)). The CI dev-container boot smoke (`.github/workflows/dev-container-smoke.yml`) therefore validates memory health from the entrypoint memory-preflight boot log, not from `/readyz`.
+Under `FITB_DEV=1` the web UI is the **virgin bind-mounted `forks/hermes-webui`**. The Fox overlay hooks into the web UI through two patches applied at image build — `import fox_overlay.bootstrap` in `server.py` (which registers the overlay routes) and a dispatch call in `api/routes.py` — and **neither is applied to the bind-mounted dev checkout**. So none of the Fox overlay web UI routes are registered in dev: `/readyz`, `/api/settings/hostname`, onboarding, custom-providers, tailscale, local-fallback, etc. all return **404** or fall back to upstream behavior. `/health` still works because it is an upstream route. Tracked in [#1117](https://github.com/fox-in-the-box-ai/fox-in-the-box/issues/1117).
+
+Dev mode is for agent/runtime iteration — the Fox overlay surface is exercised by the real-container smoke, not the dev container. Because `/readyz` is among the absent routes, the CI dev-container boot smoke (`.github/workflows/dev-container-smoke.yml`) validates memory health from the entrypoint memory-preflight boot log, not from `/readyz`.
 
 ## Prod vs Dev image differences
 
